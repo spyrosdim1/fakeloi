@@ -1,7 +1,7 @@
 // Service worker: η εφαρμογή ανοίγει και χωρίς ίντερνετ.
 // Άλλαξε το VERSION σε κάθε νέα έκδοση, ώστε τα κινητά να πάρουν τα νέα αρχεία.
-const VERSION = 'fakeloi-v1';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/model.js', 'js/seed.js', 'js/store.js',
+const VERSION = 'fakeloi-v2';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/model.js', 'js/seed.js', 'js/store.js', 'js/xlsx.js',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', (e) => {

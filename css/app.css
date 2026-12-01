@@ -169,3 +169,52 @@ hr { border: 0; border-top: 1px dashed var(--line); margin: 2px 0; width: 100%; 
 /* Το κουμπί αποθήκευσης μένει πάντα ορατό */
 .form > .row-btns:last-child { position: sticky; bottom: calc(-16px - var(--safe-b)); background: var(--card); margin: 0 -16px; padding: 10px 16px calc(16px + var(--safe-b)); border-top: 1px solid var(--line); }
 .banner h2 { margin-bottom: 4px; } .banner p { margin: 0; }
+
+/* ---------- Έτος ---------- */
+.small { font-size: .8rem; } .pad { padding: 8px 14px 4px; margin: 0; }
+.chart .ln { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; }
+.chart .ln.dash { stroke-dasharray: 5 4; }
+.chart .zero { stroke: var(--line); stroke-width: 1; }
+.chart .c-pay { fill: var(--out); }
+.seg.mode { margin: 0 0 10px; }
+.seg label { cursor: pointer; } .seg input { display: none; }
+.grid-card { padding: 0; overflow: hidden; }
+.gw { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+table.g { border-collapse: separate; border-spacing: 0; font-size: .82rem; font-variant-numeric: tabular-nums; }
+table.g th, table.g td { padding: 0; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+table.g th button, table.g td button { display: block; width: 100%; padding: 9px 8px; text-align: inherit; min-width: 52px; }
+table.g th button { color: var(--muted); font-weight: 600; text-align: right; }
+table.g th.now button { color: var(--accent); }
+table.g .stick { position: sticky; left: 0; z-index: 1; background: var(--card); text-align: left; border-right: 1px solid var(--line); max-width: 118px; }
+table.g td.stick button { text-align: left; font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 118px; color: var(--accent); }
+table.g tr.gh td { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 12px 8px 4px; background: var(--bg); }
+table.g tr.gh td.stick { background: var(--bg); }
+table.g tr.tot td { padding: 9px 8px; }
+table.g tr.tot td.stick { font-weight: 600; }
+table.g tr.tot.strong td { font-weight: 700; }
+table.g td.future, table.g td.current { font-style: italic; color: var(--muted); }
+table.g td.current { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+table.g td.pay { background: var(--warn-bg); }
+table.g td.neg { background: var(--bad-bg); color: var(--neg); font-style: normal; }
+.kpay { background: var(--warn-bg); padding: 0 4px; border-radius: 4px; } .kneg { background: var(--bad-bg); color: var(--neg); padding: 0 4px; border-radius: 4px; }
+.pl-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
+.pl-row small { display: block; color: var(--muted); }
+.btn.sm { padding: 6px 10px; font-size: .85rem; border-radius: 10px; }
+.back { color: var(--accent); font-weight: 600; padding: 4px 2px 10px; }
+.card h2 small { color: var(--muted); font-weight: 400; font-size: .85rem; }
+.wi { display: flex; align-items: center; gap: 12px; }
+.wi input[type=range] { flex: 1; padding: 0; min-height: 36px; accent-color: var(--accent); background: none; border: 0; }
+.wi b { min-width: 64px; text-align: right; }
+.em { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1.2fr; width: 100%; padding: 10px 16px; text-align: right; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.em span:first-child { text-align: left; }
+.em.head { font-size: .75rem; color: var(--muted); border-top: 0; padding-bottom: 4px; }
+.em.future, .em.current { font-style: italic; color: var(--muted); } .em.now { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.calc { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; background: var(--bg); padding: 10px 12px; border-radius: 12px; font-variant-numeric: tabular-nums; }
+.calc span { color: var(--muted); }
+.card.inset { background: var(--bg); box-shadow: none; margin: 0; }
+.badge { background: var(--warn-bg); padding: 8px 12px; border-radius: 10px; margin: 0; font-size: .88rem; }
+.form.alloc { border-top: 1px dashed var(--line); margin-top: 14px; padding-top: 12px; }
+.form.alloc > .row-btns:last-child { position: static; margin: 0; padding: 0; border: 0; }
+.tabbar button { font-size: .68rem; }
+.sheet .form:not(:last-child) > .row-btns:last-child { position: static; margin: 4px 0 0; padding: 0; border: 0; }
+table.g td.pre { color: var(--line); text-align: center; padding: 9px 8px; min-width: 52px; }

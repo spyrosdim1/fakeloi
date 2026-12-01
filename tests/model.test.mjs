@@ -125,3 +125,62 @@ test('CSV με ελληνικά και διαχωριστικό ;', () => {
   assert.match(csv, /"2026-12-02";"Έξοδο";"12,50";"Γιατρός"/);
   assert.match(csv, /"ΑΒ ""μεγάλο"""/);
 });
+
+test('προγραμματισμένες: δεν αλλάζουν τα πραγματικά, μετράνε στην εκτίμηση', () => {
+  const s = S();
+  const sv = env(s, 'Σέρβις'); // 30/μήνα, χωρίς περιοδική → τύπος avg
+  sv.forecast = 'save';
+  s.tx.push({ id: 'p1', kind: 'expense', env: sv.id, amount: 25000, date: '2027-04-15', planned: true });
+  assert.equal(M.envelopeBalance(s, sv.id, '2027-04'), 3000 * 5);
+  const g = M.yearGrid(s, '2027', '2027-01');
+  const row = g.rows.find((r) => r.env.id === sv.id);
+  // Δεκ 2026 = 30 → Ιαν 60, Φεβ 90, Μαρ 120, Απρ 150-250 = -100
+  assert.deepEqual(row.cells.slice(0, 4).map((c) => c.end / 100), [60, 90, 120, -100]);
+  assert.equal(row.cells[3].planned.length, 1);
+  assert.equal(M.overduePlanned(s, '2027-04').length, 1);
+  assert.equal(M.overduePlanned(s, '2027-03').length, 0);
+});
+
+test('εκτίμηση: περιοδική πληρωμή και μέσος όρος εξόδων', () => {
+  const s = S();
+  const ins = env(s, 'Ασφάλεια'); // 50/μήνα, 270 Ιαν/Ιουλ → save
+  const fuel = env(s, 'Βενζίνη'); // 100/μήνα → avg
+  s.tx.push({ id: 'f1', kind: 'expense', env: fuel.id, amount: 8000, date: '2026-12-10' });
+  const g = M.yearGrid(s, '2027', '2027-01');
+  const ri = g.rows.find((r) => r.env.id === ins.id);
+  assert.equal(ri.type, 'save');
+  assert.equal(ri.cells[0].bill, 27000);
+  assert.equal(ri.cells[0].end, 5000 + 5000 - 27000);
+  assert.equal(ri.cells[6].end, ri.cells[5].end + 5000 - 27000);
+  const rf = g.rows.find((r) => r.env.id === fuel.id);
+  assert.equal(rf.baseline, 8000); // μόνο ο Δεκ έχει δεδομένα
+  assert.equal(rf.cells[0].end, 2000 + 10000 - 8000);
+  // πληρώθηκε πραγματικά τον Ιανουάριο → η περιοδική δεν ξαναμετράει
+  s.tx.push({ id: 'i1', kind: 'expense', env: ins.id, amount: 26000, date: '2027-01-05' });
+  const g2 = M.yearGrid(s, '2027', '2027-01');
+  assert.equal(g2.rows.find((r) => r.env.id === ins.id).cells[0].bill, 0);
+  assert.equal(g2.rows.find((r) => r.env.id === ins.id).cells[0].end, 10000 - 26000);
+});
+
+test('τι θα γίνει αν: δοκιμαστικό ποσό μόνο από τον τρέχοντα μήνα', () => {
+  const s = S();
+  const ins = env(s, 'Ασφάλεια');
+  const base = M.yearGrid(s, '2027', '2027-03');
+  const what = M.yearGrid(s, '2027', '2027-03', { [ins.id]: 8000 });
+  const b = base.rows.find((r) => r.env.id === ins.id).cells, w = what.rows.find((r) => r.env.id === ins.id).cells;
+  assert.equal(w[1].end, b[1].end); // Φεβ: περασμένος, ίδιος
+  assert.equal(w[6].end - b[6].end, 3000 * 5); // Μαρ–Ιουλ: +30 τον μήνα
+  assert.equal(M.allocFor(ins, '2027-06'), 5000); // δεν αποθηκεύτηκε τίποτα
+});
+
+test('σύνολα έτους: έσοδα αναμενόμενα στο μέλλον, «για μοίρασμα» συνεχές', () => {
+  const s = S();
+  s.sources[0].expected = 200000;
+  s.tx.push({ id: 'in', kind: 'income', source: s.sources[0].id, amount: 200000, date: '2026-12-01' });
+  const g = M.yearGrid(s, '2027', '2026-12');
+  const allocated = g.totals[0].allocated;
+  const dec = M.freeBalance(s, '2026-12');
+  assert.equal(g.totals[0].income, 200000);
+  assert.equal(g.totals[0].free, dec + 200000 - allocated);
+  assert.equal(g.totals[1].free, dec + 2 * (200000 - allocated));
+});

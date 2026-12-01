@@ -47,6 +47,11 @@ const fmt = new Intl.NumberFormat('el-GR', { style: 'currency', currency: 'EUR' 
 const fmt0 = new Intl.NumberFormat('el-GR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 export const money = (c, round = false) => (round ? fmt0 : fmt).format((c || 0) / 100);
 
+/* ---------- Κινήσεις ---------- */
+// Οι προγραμματισμένες πληρωμές (planned:true) μετράνε μόνο στην εκτίμηση, όχι στα πραγματικά υπόλοιπα.
+export const real = (state) => state.tx.filter((t) => !t.planned);
+export const plannedTx = (state) => state.tx.filter((t) => t.planned);
+
 /* ---------- Φάκελοι ---------- */
 // env.plan: [{from:'YYYY-MM', amount:cents}] ταξινομημένο. Το ποσό ισχύει από εκείνο τον μήνα και μετά,
 // οπότε αλλαγή ποσού δεν ξαναγράφει το παρελθόν.
@@ -83,7 +88,7 @@ export function envelopeBalance(state, envId, upto) {
   if (!env) return 0;
   let bal = env.opening || 0;
   for (const m of monthsBetween(state.settings.startMonth, upto)) bal += allocFor(env, m);
-  for (const tx of state.tx) if (ym(tx.date) <= upto) bal += txEffect(tx, envId);
+  for (const tx of real(state)) if (ym(tx.date) <= upto) bal += txEffect(tx, envId);
   return bal;
 }
 
@@ -92,7 +97,7 @@ export function freeBalance(state, upto) {
   let bal = state.settings.openingFree || 0;
   for (const m of monthsBetween(state.settings.startMonth, upto))
     for (const env of state.envelopes) bal -= allocFor(env, m);
-  for (const tx of state.tx) {
+  for (const tx of real(state)) {
     if (ym(tx.date) > upto) continue;
     if (tx.kind === 'income') bal += tx.amount;
     if (tx.kind === 'expense' && tx.env === FREE) bal -= tx.amount;
@@ -105,7 +110,7 @@ export function freeBalance(state, upto) {
 }
 
 export function monthSummary(state, month) {
-  const inMonth = state.tx.filter((t) => ym(t.date) === month);
+  const inMonth = real(state).filter((t) => ym(t.date) === month);
   const income = sum(inMonth.filter((t) => t.kind === 'income'));
   const spent = sum(inMonth.filter((t) => t.kind === 'expense'));
   const expectedIncome = state.sources.reduce((a, s) => a + (s.expected || 0), 0);
@@ -150,7 +155,7 @@ export function billStatus(state, env, month) {
   let due = month;
   while (!isDue(due)) due = monthAdd(due, 1);
   // Αν πληρώθηκε ήδη στον μήνα πληρωμής, κοιτάμε την επόμενη δόση
-  const paidThisMonth = due === month && state.tx.some((t) => t.kind === 'expense' && t.env === env.id && ym(t.date) === month);
+  const paidThisMonth = due === month && real(state).some((t) => t.kind === 'expense' && t.env === env.id && ym(t.date) === month);
   const target = paidThisMonth ? monthAdd(due, every) : due;
   const bal = envelopeBalance(state, env.id, month);
   const monthsLeft = monthsBetween(monthAdd(month, 1), target).length;
@@ -165,7 +170,7 @@ export function billStatus(state, env, month) {
 export function autopayDrafts(state, month, date) {
   return state.envelopes
     .filter((e) => e.autopay && allocFor(e, month) > 0)
-    .filter((e) => !state.tx.some((t) => t.kind === 'expense' && t.env === e.id && ym(t.date) === month))
+    .filter((e) => !real(state).some((t) => t.kind === 'expense' && t.env === e.id && ym(t.date) === month))
     .map((e) => ({ kind: 'expense', env: e.id, amount: allocFor(e, month), date, account: e.account || state.accounts[0], note: 'Πάγιο' }));
 }
 
@@ -174,7 +179,7 @@ export function history(state, upto, n = 6) {
   const out = [];
   for (let i = n - 1; i >= 0; i--) {
     const m = monthAdd(upto, -i);
-    const t = state.tx.filter((x) => ym(x.date) === m);
+    const t = real(state).filter((x) => ym(x.date) === m);
     out.push({ month: m, income: sum(t.filter((x) => x.kind === 'income')), spent: sum(t.filter((x) => x.kind === 'expense')) });
   }
   return out;
@@ -234,7 +239,7 @@ export function toCSV(state) {
   const srcName = (id) => state.sources.find((s) => s.id === id)?.name || '';
   const kinds = { expense: 'Έξοδο', income: 'Έσοδο', move: 'Μεταφορά' };
   const rows = [['Ημερομηνία', 'Είδος', 'Ποσό', 'Φάκελος/Πηγή', 'Προς', 'Λογαριασμός', 'Σημείωση']];
-  for (const t of [...state.tx].sort((a, b) => a.date.localeCompare(b.date))) {
+  for (const t of [...real(state)].sort((a, b) => a.date.localeCompare(b.date))) {
     rows.push([
       t.date, kinds[t.kind], (t.amount / 100).toFixed(2).replace('.', ','),
       t.kind === 'income' ? srcName(t.source) : t.kind === 'move' ? envName(t.from) : envName(t.env),
@@ -249,3 +254,92 @@ export function validateState(s) {
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+
+/* ---------- Εκτίμηση έτους ---------- */
+// 'avg'  = ξοδεύεται κάθε μήνα (super market, βενζίνη): εκτίμηση = μέσος όρος των τελευταίων μηνών
+// 'save' = κουμπαράς (ασφάλεια, σέρβις): εκτίμηση = μόνο οι προγραμματισμένες/περιοδικές πληρωμές
+export const forecastType = (env) => env.forecast || (env.bill ? 'save' : 'avg');
+
+export function billDue(env, month) {
+  if (!env.bill || !env.bill.amount || !env.bill.month) return false;
+  const every = env.bill.every || 12;
+  return ((Number(month.slice(5, 7)) - env.bill.month) % every + every) % every === 0;
+}
+
+/** Μέσος όρος πραγματικών εξόδων των 3 τελευταίων ολοκληρωμένων μηνών (χωρίς δεδομένα: το μηνιαίο ποσό). */
+export function avgSpend(state, env, curr) {
+  const months = [1, 2, 3].map((i) => monthAdd(curr, -i)).filter((m) => m >= state.settings.startMonth);
+  if (!months.length) return allocFor(env, curr);
+  const tx = real(state);
+  const total = months.reduce((a, m) => a + sum(tx.filter((t) => t.kind === 'expense' && t.env === env.id && ym(t.date) === m)), 0);
+  return Math.round(total / months.length);
+}
+
+/**
+ * Πίνακας 12 μηνών. Περασμένοι μήνες: πραγματικά. Τρέχων και επόμενοι: εκτίμηση.
+ * overrides: {envId: cents} δοκιμαστικό μηνιαίο ποσό από τον τρέχοντα μήνα (για το «τι θα γίνει αν»).
+ */
+export function yearGrid(state, year, curr, overrides = {}) {
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+  const tx = real(state), plan = plannedTx(state);
+  const alloc = (env, m) => (overrides[env.id] != null && m >= curr ? overrides[env.id] : allocFor(env, m));
+  const envs = state.envelopes
+    .filter((e) => !e.archivedFrom || e.archivedFrom > months[0] || envelopeBalance(state, e.id, months[0]) !== 0)
+    .sort((a, b) => a.order - b.order);
+
+  const rows = envs.map((env) => {
+    const type = forecastType(env);
+    const baseline = type === 'avg' ? avgSpend(state, env, curr) : 0;
+    let prev = null;
+    const cells = months.map((m) => {
+      const mine = (t) => ym(t.date) === m && (t.env === env.id || t.from === env.id || t.to === env.id);
+      const actualSpent = sum(tx.filter((t) => mine(t) && t.kind === 'expense' && t.env === env.id));
+      const planned = plan.filter((t) => mine(t) && t.kind === 'expense');
+      const plannedSum = sum(planned);
+      const a = alloc(env, m);
+      if (m < state.settings.startMonth) return { m, alloc: 0, spent: 0, end: 0, state: 'pre', planned, bill: 0 };
+      if (m < curr) {
+        const end = envelopeBalance(state, env.id, m);
+        prev = end;
+        return { m, alloc: a, spent: actualSpent, end, state: 'past', planned, bill: 0 };
+      }
+      if (prev === null) prev = envelopeBalance(state, env.id, monthAdd(m, -1));
+      const moves = tx.filter((t) => mine(t) && t.kind === 'move').reduce((x, t) => x + (t.to === env.id ? t.amount : 0) - (t.from === env.id ? t.amount : 0), 0);
+      const bill = billDue(env, m) && !plannedSum && !actualSpent ? env.bill.amount : 0;
+      const variable = type === 'avg' ? Math.max(0, baseline - actualSpent) : 0;
+      const spent = actualSpent + plannedSum + bill + variable;
+      const end = prev + a + moves - spent;
+      prev = end;
+      return { m, alloc: a, spent, end, state: m === curr ? 'current' : 'future', planned, bill, actualSpent };
+    });
+    return { env, type, baseline, cells };
+  });
+
+  const expected = state.sources.reduce((a, s) => a + (s.expected || 0), 0);
+  let prevFree = null;
+  const totals = months.map((m, i) => {
+    const inM = tx.filter((t) => ym(t.date) === m);
+    const actualIncome = sum(inM.filter((t) => t.kind === 'income'));
+    const income = m < curr ? actualIncome : Math.max(actualIncome, expected);
+    const allocated = rows.reduce((x, r) => x + r.cells[i].alloc, 0);
+    const spent = rows.reduce((x, r) => x + r.cells[i].spent, 0) + sum(inM.filter((t) => t.kind === 'expense' && t.env === FREE));
+    const envelopes = rows.reduce((x, r) => x + r.cells[i].end, 0);
+    let free;
+    if (m < curr) free = freeBalance(state, m);
+    else {
+      if (prevFree === null) prevFree = freeBalance(state, monthAdd(m, -1));
+      const freeMoves = inM.filter((t) => t.kind === 'move').reduce((x, t) => x + (t.to === FREE ? t.amount : 0) - (t.from === FREE ? t.amount : 0), 0);
+      const freeSpent = sum(inM.filter((t) => t.kind === 'expense' && t.env === FREE));
+      free = prevFree + income - allocated + freeMoves - freeSpent;
+    }
+    prevFree = free;
+    if (m < state.settings.startMonth) return { m, income: actualIncome, allocated: 0, spent: 0, saved: 0, envelopes: 0, free: 0, state: 'pre' };
+    return { m, income, allocated, spent, saved: income - spent, envelopes, free, state: m < curr ? 'past' : m === curr ? 'current' : 'future' };
+  });
+  return { year, months, rows, totals };
+}
+
+/** Προγραμματισμένες πληρωμές που πέρασε ο μήνας τους και δεν επιβεβαιώθηκαν. */
+export function overduePlanned(state, curr) {
+  return plannedTx(state).filter((t) => ym(t.date) <= curr).sort((a, b) => a.date.localeCompare(b.date));
+}
