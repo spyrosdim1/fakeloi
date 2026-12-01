@@ -1,0 +1,571 @@
+import * as M from './model.js';
+import { seedState } from './seed.js';
+import * as store from './store.js';
+
+const { money, FREE } = M;
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+let state;
+const ui = { tab: 'home', month: M.ym(M.todayISO()), sheet: null, txFilter: null, undo: null };
+
+/* ---------- Εκκίνηση ---------- */
+async function init() {
+  state = await store.load();
+  if (!M.validateState(state)) {
+    state = seedState(ui.month);
+    await store.save(state);
+  }
+  store.persist();
+  render();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+async function commit(msg) {
+  await store.save(state);
+  render();
+  if (msg) toast(msg);
+}
+
+const envById = (id) => state.envelopes.find((e) => e.id === id);
+const srcById = (id) => state.sources.find((s) => s.id === id);
+const envName = (id) => (id === FREE ? 'Ελεύθερα' : envById(id)?.name || '—');
+const activeEnvs = () => state.envelopes.filter((e) => !e.archivedFrom || e.archivedFrom > ui.month).sort((a, b) => a.order - b.order);
+const groupsOf = (envs) => [...new Set(envs.map((e) => e.group))];
+
+/* ---------- Κεντρική απόδοση ---------- */
+function render() {
+  $('#month-label').textContent = M.monthLabel(ui.month, true);
+  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  const view = { home: viewHome, tx: viewTx, env: viewEnv, more: viewMore }[ui.tab];
+  $('#main').innerHTML = view();
+  $('#fab').hidden = ui.tab === 'more';
+}
+
+/* ---------- Σύνοψη ---------- */
+function viewHome() {
+  const s = M.monthSummary(state, ui.month);
+  const drafts = M.autopayDrafts(state, ui.month, M.todayISO());
+  const bills = activeEnvs().map((e) => ({ e, b: M.billStatus(state, e, ui.month) })).filter((x) => x.b);
+  const lateBills = bills.filter((x) => !x.b.ok);
+  const firstTx = Math.min(...state.tx.map((t) => t.created || Date.now()));
+  const needBackup = state.tx.length > 0 && Date.now() - (state.settings.lastBackup || firstTx) > (state.settings.lastBackup ? 30 : 7) * 864e5;
+  const incomeShown = s.income || s.expectedIncome;
+
+  const welcome = state.tx.length === 0 ? `<section class="card banner"><h2>Καλώς ήρθες 👋</h2>
+    <p>1. Στους <b>Φακέλους</b> όρισε σε κάθε φάκελο ποσό/μήνα και «Αρχικό υπόλοιπο», δηλαδή όσα έχεις ήδη μαζέψει. Αν έχεις αρχείο ρυθμίσεων (.json), φόρτωσέ το από <b>Ρυθμίσεις → Επαναφορά</b>.<br>
+    2. Με το <b>+</b> πέρασε τα έσοδα του μήνα.<br>
+    3. Κάθε φορά που πληρώνεις, + και γράψε π.χ. «βενζίνη 40».</p></section>` : '';
+  return `
+  ${welcome}
+  ${needBackup ? `<button class="banner warn" data-action="backup">💾 Δεν έχεις κρατήσει αντίγραφο τον τελευταίο μήνα. Πάτα για backup.</button>` : ''}
+  <section class="card hero">
+    <div class="hero-row">
+      <div><span class="lbl">Για μοίρασμα</span><b class="${s.free < 0 ? 'neg' : ''}">${money(s.free)}</b></div>
+      <div><span class="lbl">Σε φακέλους</span><b>${money(s.envelopesTotal)}</b></div>
+    </div>
+    <div class="hero-row small">
+      <div><span class="lbl">Έσοδα μήνα</span>${money(s.income)}${!s.income && s.expectedIncome ? `<em> (αναμένονται ${money(s.expectedIncome, true)})</em>` : ''}</div>
+      <div><span class="lbl">Έξοδα μήνα</span>${money(s.spent)}</div>
+    </div>
+    ${incomeShown ? meter(s.allocated, incomeShown, `Μοιράστηκαν ${money(s.allocated, true)} από ${money(incomeShown, true)} σε φακέλους`) : ''}
+    ${s.free < 0 && state.tx.length ? `<p class="muted">Το «για μοίρασμα» είναι αρνητικό: είτε λείπουν έσοδα που δεν πέρασες, είτε οι φάκελοι παίρνουν περισσότερα απ' όσα μπαίνουν.</p>` : ''}
+    ${s.savingsRate !== null ? `<p class="muted">Αποταμίευση μήνα: <b class="${s.saved < 0 ? 'neg' : 'pos'}">${money(s.saved)}</b> (${Math.round(s.savingsRate * 100)}%)</p>` : ''}
+  </section>
+
+  ${drafts.length ? `<button class="banner" data-action="autopay">⚡ ${drafts.length} πάγια του μήνα δεν έχουν περαστεί (${money(drafts.reduce((a, d) => a + d.amount, 0))}). Πάτα για καταχώριση.</button>` : ''}
+  ${s.negatives.length ? `<div class="banner bad">🔴 Αρνητικοί φάκελοι: ${s.negatives.map((x) => `${esc(x.env.name)} ${money(x.end, true)}`).join(', ')}. Μετέφερε χρήματα από άλλον φάκελο ή από τα ελεύθερα.</div>` : ''}
+  ${lateBills.map(({ e, b }) => `<div class="banner warn">⏰ ${esc(e.name)}: ${money(e.bill.amount, true)} στις ${M.monthLabel(b.due)}. Θα λείπουν ${money(b.shortfall, true)}.${b.suggested ? ` Βάλε ${money(b.suggested, true)}/μήνα.` : ''}</div>`).join('')}
+
+  ${s.groups.map((g) => `
+    <section class="card">
+      <header class="grp"><h2>${esc(g.name)}</h2><span class="${g.end < 0 ? 'neg' : ''}">${money(g.end, true)}</span></header>
+      ${g.items.map(envRow).join('')}
+    </section>`).join('')}
+
+  <section class="card">
+    <header class="grp"><h2>Τελευταίοι 6 μήνες</h2></header>
+    ${chart(M.history(state, ui.month, 6))}
+  </section>`;
+}
+
+function envRow(x) {
+  const b = x.env.bill ? M.billStatus(state, x.env, ui.month) : null;
+  const pct = x.available > 0 ? Math.min(100, (x.spent / x.available) * 100) : x.spent > 0 ? 100 : 0;
+  return `<button class="env" data-action="env-detail" data-id="${x.env.id}">
+    <div class="env-top"><span>${esc(x.env.name)}${x.env.autopay ? ' <i title="πάγιο">⚡</i>' : ''}${b ? ' <i title="περιοδική πληρωμή">📅</i>' : ''}</span>
+      <b class="${x.end < 0 ? 'neg' : ''}">${money(x.end)}</b></div>
+    <div class="bar"><i style="width:${pct}%" class="${x.end < 0 ? 'over' : pct > 85 && x.end > 0 ? 'hi' : ''}"></i></div>
+    <div class="env-sub">ξόδεψες ${money(x.spent, true)} · +${money(x.alloc, true)}/μήνα${b ? ` · ${b.ok ? '✓' : '⚠'} ${money(x.env.bill.amount, true)} ${M.monthShort(b.due)}` : ''}</div>
+  </button>`;
+}
+
+function meter(v, max, label) {
+  const pct = max > 0 ? Math.min(100, (v / max) * 100) : 0;
+  return `<div class="meter"><div class="bar"><i style="width:${pct}%" class="${v > max ? 'over' : ''}"></i></div><small>${label}</small></div>`;
+}
+
+function chart(rows) {
+  const max = Math.max(1, ...rows.flatMap((r) => [r.income, r.spent]));
+  const W = 320, H = 140, bw = 18, gap = W / rows.length;
+  const bars = rows.map((r, i) => {
+    const x = i * gap + gap / 2;
+    const hi = (r.income / max) * (H - 30), hs = (r.spent / max) * (H - 30);
+    return `<rect x="${x - bw - 1}" y="${H - 18 - hi}" width="${bw}" height="${hi}" rx="3" class="c-in"><title>Έσοδα ${money(r.income)}</title></rect>
+      <rect x="${x + 1}" y="${H - 18 - hs}" width="${bw}" height="${hs}" rx="3" class="c-out"><title>Έξοδα ${money(r.spent)}</title></rect>
+      <text x="${x}" y="${H - 4}" text-anchor="middle">${M.monthShort(r.month)}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Έσοδα και έξοδα ανά μήνα">${bars}</svg>
+    <div class="legend"><span><i class="c-in"></i>Έσοδα</span><span><i class="c-out"></i>Έξοδα</span></div>`;
+}
+
+/* ---------- Κινήσεις ---------- */
+function viewTx() {
+  let list = state.tx.filter((t) => M.ym(t.date) === ui.month);
+  const f = ui.txFilter;
+  if (f) list = list.filter((t) => t.env === f || t.from === f || t.to === f);
+  list.sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
+  const byDate = {};
+  for (const t of list) (byDate[t.date] ||= []).push(t);
+  const fmtDate = (d) => new Date(d + 'T12:00').toLocaleDateString('el-GR', { weekday: 'short', day: 'numeric', month: 'short' });
+
+  return `
+  ${f ? `<div class="chips"><button class="chip on" data-action="clear-filter">${esc(envName(f))} ✕</button></div>` : ''}
+  ${list.length === 0 ? `<p class="empty">Καμία κίνηση ${f ? 'σε αυτόν τον φάκελο ' : ''}τον ${M.monthLabel(ui.month, true)}.<br>Πάτα + για να προσθέσεις.</p>` : ''}
+  ${Object.entries(byDate).map(([d, ts]) => `
+    <h3 class="day">${fmtDate(d)}</h3>
+    <section class="card list">
+    ${ts.map((t) => {
+      const title = t.kind === 'income' ? srcById(t.source)?.name || 'Έσοδο' : t.kind === 'move' ? `${envName(t.from)} → ${envName(t.to)}` : envName(t.env);
+      const cls = t.kind === 'income' ? 'pos' : t.kind === 'move' ? 'muted' : '';
+      const sign = t.kind === 'income' ? '+' : t.kind === 'move' ? '⇄ ' : '−';
+      return `<button class="tx" data-action="edit-tx" data-id="${t.id}">
+        <span><b>${esc(title)}</b>${t.note || t.account ? `<small>${esc([t.account, t.note].filter(Boolean).join(' · '))}</small>` : ''}${t.receipt ? ' 🧾' : ''}</span>
+        <b class="${cls}">${sign}${money(t.amount)}</b></button>`;
+    }).join('')}
+    </section>`).join('')}`;
+}
+
+/* ---------- Φάκελοι ---------- */
+function viewEnv() {
+  const envs = activeEnvs();
+  const total = envs.reduce((a, e) => a + M.allocFor(e, ui.month), 0);
+  const expected = state.sources.reduce((a, s) => a + (s.expected || 0), 0);
+  const archived = state.envelopes.filter((e) => e.archivedFrom && e.archivedFrom <= ui.month);
+  return `
+  <section class="card">
+    <p>Μηνιαία κατανομή: <b>${money(total)}</b> από αναμενόμενα έσοδα <b>${money(expected)}</b>.
+    ${expected ? `Μένουν <b class="${expected - total < 0 ? 'neg' : 'pos'}">${money(expected - total)}</b> αδιάθετα κάθε μήνα.` : ''}</p>
+    <div class="row-btns"><button class="btn" data-action="new-env">+ Φάκελος</button><button class="btn" data-action="move">⇄ Μεταφορά</button></div>
+  </section>
+  ${groupsOf(envs).map((g) => `
+    <section class="card list">
+      <header class="grp"><h2>${esc(g)}</h2><span>${money(envs.filter((e) => e.group === g).reduce((a, e) => a + M.allocFor(e, ui.month), 0), true)}/μήνα</span></header>
+      ${envs.filter((e) => e.group === g).map((e) => `
+        <button class="tx" data-action="edit-env" data-id="${e.id}">
+          <span><b>${esc(e.name)}</b>${((x) => (x ? `<small>${x}</small>` : ''))([e.autopay && '⚡ πάγιο', e.bill && `📅 ${money(e.bill.amount, true)} ανά ${e.bill.every || 12} μήνες`].filter(Boolean).join(' · '))}</span>
+          <span>${money(M.allocFor(e, ui.month))}</span></button>`).join('')}
+    </section>`).join('')}
+  <section class="card list">
+    <header class="grp"><h2>Πηγές εσόδων</h2><button class="link" data-action="new-src">+ Πηγή</button></header>
+    ${state.sources.map((s) => `<button class="tx" data-action="edit-src" data-id="${s.id}"><span><b>${esc(s.name)}</b></span><span>${money(s.expected)}</span></button>`).join('')}
+  </section>
+  ${archived.length ? `<details class="card"><summary>Αρχειοθετημένοι (${archived.length})</summary>${archived.map((e) => `<button class="tx" data-action="edit-env" data-id="${e.id}"><span>${esc(e.name)}</span><span>${money(M.envelopeBalance(state, e.id, ui.month))}</span></button>`).join('')}</details>` : ''}`;
+}
+
+/* ---------- Ρυθμίσεις ---------- */
+function viewMore() {
+  const last = state.settings.lastBackup ? new Date(state.settings.lastBackup).toLocaleDateString('el-GR') : 'ποτέ';
+  return `
+  <section class="card">
+    <h2>Αντίγραφα ασφαλείας</h2>
+    <p class="muted">Τα δεδομένα ζουν μόνο σε αυτή τη συσκευή. Τελευταίο αντίγραφο: <b>${last}</b>.</p>
+    <div class="row-btns">
+      <button class="btn" data-action="backup">💾 Αντίγραφο (.json)</button>
+      <label class="btn">📂 Επαναφορά<input type="file" accept=".json,application/json" data-action="restore" hidden></label>
+      <button class="btn" data-action="csv">📊 Εξαγωγή CSV</button>
+    </div>
+  </section>
+  <section class="card">
+    <h2>Ρυθμίσεις</h2>
+    <form data-form="settings" class="form">
+      <label>Μήνας έναρξης<input type="month" name="startMonth" value="${state.settings.startMonth}" required></label>
+      <label>Αρχικό ποσό «για μοίρασμα» (€)<input name="openingFree" inputmode="decimal" value="${(state.settings.openingFree / 100).toFixed(2).replace('.', ',')}"></label>
+      <label>Λογαριασμοί πληρωμής (χωρισμένοι με κόμμα)<input name="accounts" value="${esc(state.accounts.join(', '))}"></label>
+      <button class="btn primary">Αποθήκευση</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Εγκατάσταση στο κινητό</h2>
+    <p class="muted"><b>iPhone:</b> Safari → Κοινοποίηση → «Προσθήκη στην οθόνη Αφετηρίας».<br><b>Android:</b> Chrome → ⋮ → «Εγκατάσταση εφαρμογής».<br>Μετά ανοίγει σαν κανονική εφαρμογή και δουλεύει και χωρίς ίντερνετ.</p>
+  </section>
+  <section class="card">
+    <h2>Επικίνδυνη ζώνη</h2>
+    <button class="btn danger" data-action="reset">Διαγραφή όλων και νέα αρχή</button>
+  </section>
+  <p class="muted center">Φάκελοι v1 · τα δεδομένα δεν φεύγουν ποτέ από τη συσκευή</p>`;
+}
+
+/* ---------- Φύλλα (bottom sheets) ---------- */
+function openSheet(html) {
+  const el = $('#sheet');
+  el.innerHTML = `<div class="sheet-bg" data-action="close"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  el.hidden = false;
+  requestAnimationFrame(() => el.classList.add('open'));
+  const first = el.querySelector('[autofocus]');
+  if (first) setTimeout(() => first.focus(), 50);
+}
+function closeSheet() {
+  const el = $('#sheet');
+  el.classList.remove('open');
+  setTimeout(() => { el.hidden = true; el.innerHTML = ''; }, 200);
+  ui.sheet = null;
+}
+
+function envChips(selected, name = 'env', withFree = false) {
+  const envs = activeEnvs();
+  const recent = [...new Set([...state.tx].sort((a, b) => (b.created || 0) - (a.created || 0)).filter((t) => t.kind === 'expense').map((t) => t.env))].slice(0, 4);
+  const chip = (id, label) => `<label class="chip"><input type="radio" name="${name}" value="${id}" ${selected === id ? 'checked' : ''}><span>${esc(label)}</span></label>`;
+  return `${recent.length && name === 'env' ? `<div class="chips">${recent.filter((id) => id === FREE || envById(id)).map((id) => chip(id, envName(id))).join('')}</div><hr>` : ''}
+    ${groupsOf(envs).map((g) => `<div class="chips"><small>${esc(g)}</small>${envs.filter((e) => e.group === g).map((e) => chip(e.id, e.name)).join('')}</div>`).join('')}
+    ${withFree ? `<div class="chips"><small>Χωρίς φάκελο</small>${chip(FREE, 'Ελεύθερα')}</div>` : ''}`;
+}
+
+function txSheet(t) {
+  const isNew = !t.id;
+  const kind = t.kind || 'expense';
+  const speech = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window;
+  openSheet(`
+  <form data-form="tx" class="form" data-id="${t.id || ''}">
+    <div class="seg">
+      ${[['expense', 'Έξοδο'], ['income', 'Έσοδο'], ['move', 'Μεταφορά']].map(([k, l]) => `<label><input type="radio" name="kind" value="${k}" ${kind === k ? 'checked' : ''} data-action="kind"><span>${l}</span></label>`).join('')}
+    </div>
+    ${isNew ? `<div class="quick"><input name="quick" placeholder="π.χ. βενζίνη 40 κάρτα" autocomplete="off" data-action="quick" enterkeyhint="done">${speech ? '<button type="button" class="mic" data-action="mic" aria-label="Υπαγόρευση">🎤</button>' : ''}</div>` : ''}
+    <input class="amount" name="amount" inputmode="decimal" placeholder="0,00 €" value="${t.amount ? (t.amount / 100).toFixed(2).replace('.', ',') : ''}" ${isNew ? '' : 'autofocus'} required>
+    <div data-kind="expense" ${kind !== 'expense' ? 'hidden' : ''}>${envChips(t.env, 'env', true)}</div>
+    <div data-kind="income" ${kind !== 'income' ? 'hidden' : ''}><div class="chips">${state.sources.map((s) => `<label class="chip"><input type="radio" name="source" value="${s.id}" ${t.source === s.id ? 'checked' : ''}><span>${esc(s.name)}</span></label>`).join('')}</div></div>
+    <div data-kind="move" ${kind !== 'move' ? 'hidden' : ''}>
+      <small class="muted">Από</small>${envChips(t.from, 'from', true)}
+      <small class="muted">Προς</small>${envChips(t.to, 'to', true)}
+    </div>
+    <div class="chips" data-kind-not="move" ${kind === 'move' ? 'hidden' : ''}>${state.accounts.map((a) => `<label class="chip"><input type="radio" name="account" value="${esc(a)}" ${(t.account || state.accounts[0]) === a ? 'checked' : ''}><span>${esc(a)}</span></label>`).join('')}</div>
+    <div class="two"><label>Ημερομηνία<input type="date" name="date" value="${t.date || defaultDate()}" required></label>
+    <label>Σημείωση<input name="note" value="${esc(t.note || '')}" autocomplete="off"></label></div>
+    <label class="receipt">🧾 ${t.receipt ? 'Αλλαγή απόδειξης' : 'Φωτογραφία απόδειξης'}<input type="file" accept="image/*" capture="environment" name="receipt" hidden></label>
+    ${t.receipt ? `<img class="rcpt" src="${t.receipt}" alt="Απόδειξη">` : ''}
+    <p class="err" hidden></p>
+    <div class="row-btns">
+      ${isNew ? '' : '<button type="button" class="btn danger" data-action="del-tx">Διαγραφή</button>'}
+      <button class="btn primary grow">${isNew ? 'Καταχώριση' : 'Αποθήκευση'}</button>
+    </div>
+  </form>`);
+  ui.sheet = { type: 'tx', t };
+}
+
+function defaultDate() {
+  const today = M.todayISO();
+  return M.ym(today) === ui.month ? today : `${ui.month}-01`;
+}
+
+function envSheet(e) {
+  const isNew = !e;
+  e = e || { name: '', group: groupsOf(activeEnvs())[0] || '', opening: 0, keywords: '', autopay: false, bill: null, plan: [] };
+  const amt = isNew ? 0 : M.allocFor(e, ui.month);
+  const bal = isNew ? 0 : M.envelopeBalance(state, e.id, ui.month);
+  const num = (c) => (c / 100).toFixed(2).replace('.', ',');
+  openSheet(`
+  <form data-form="env" class="form" data-id="${e.id || ''}">
+    <h2>${isNew ? 'Νέος φάκελος' : esc(e.name)}</h2>
+    ${isNew ? '' : `<p class="muted">Υπόλοιπο ${M.monthLabel(ui.month)}: <b class="${bal < 0 ? 'neg' : ''}">${money(bal)}</b> · <button type="button" class="link" data-action="filter-env" data-id="${e.id}">δες κινήσεις</button></p>`}
+    <label>Όνομα<input name="name" value="${esc(e.name)}" required ${isNew ? 'autofocus' : ''}></label>
+    <label>Ομάδα<input name="group" list="groups" value="${esc(e.group)}" required><datalist id="groups">${groupsOf(state.envelopes).map((g) => `<option value="${esc(g)}">`).join('')}</datalist></label>
+    <div class="two">
+      <label>Ποσό/μήνα (€)<input name="monthly" inputmode="decimal" value="${num(amt)}"></label>
+      <label>Αρχικό υπόλοιπο (€)<input name="opening" inputmode="decimal" value="${num(e.opening || 0)}"></label>
+    </div>
+    ${isNew ? '' : `<small class="muted">Αλλαγή στο ποσό ισχύει από ${M.monthLabel(ui.month)} και μετά. Οι προηγούμενοι μήνες μένουν όπως ήταν.</small>`}
+    <label>Λέξεις-κλειδιά για γρήγορη καταχώριση<input name="keywords" value="${esc(e.keywords || '')}" placeholder="π.χ. δεη, ρευμα"></label>
+    <label class="check"><input type="checkbox" name="autopay" ${e.autopay ? 'checked' : ''}> ⚡ Πάγιο: πέρασε το ποσό ως έξοδο κάθε μήνα με ένα πάτημα</label>
+    <fieldset><legend>📅 Περιοδική πληρωμή (προαιρετικό)</legend>
+      <div class="three">
+        <label>Ποσό (€)<input name="billAmount" inputmode="decimal" value="${e.bill ? num(e.bill.amount) : ''}"></label>
+        <label>Μήνας<select name="billMonth"><option value="">—</option>${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${e.bill?.month === i + 1 ? 'selected' : ''}>${M.monthShort(`2000-${String(i + 1).padStart(2, '0')}`)}</option>`).join('')}</select></label>
+        <label>Κάθε<select name="billEvery">${[[12, 'χρόνο'], [6, '6 μήνες'], [3, '3 μήνες'], [1, 'μήνα']].map(([v, l]) => `<option value="${v}" ${(e.bill?.every || 12) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      </div>
+    </fieldset>
+    <p class="err" hidden></p>
+    <div class="row-btns">
+      ${isNew ? '' : `<button type="button" class="btn danger" data-action="archive-env">${e.archivedFrom ? 'Επαναφορά' : 'Αρχειοθέτηση'}</button>`}
+      <button class="btn primary grow">Αποθήκευση</button>
+    </div>
+  </form>`);
+  ui.sheet = { type: 'env', e };
+}
+
+function srcSheet(s) {
+  const isNew = !s;
+  s = s || { name: '', expected: 0, keywords: '' };
+  openSheet(`
+  <form data-form="src" class="form" data-id="${s.id || ''}">
+    <h2>${isNew ? 'Νέα πηγή εσόδων' : esc(s.name)}</h2>
+    <label>Όνομα<input name="name" value="${esc(s.name)}" required></label>
+    <label>Αναμενόμενο ποσό/μήνα (€)<input name="expected" inputmode="decimal" value="${(s.expected / 100).toFixed(2).replace('.', ',')}"></label>
+    <label>Λέξεις-κλειδιά<input name="keywords" value="${esc(s.keywords || '')}"></label>
+    <div class="row-btns">${isNew ? '' : '<button type="button" class="btn danger" data-action="del-src">Διαγραφή</button>'}<button class="btn primary grow">Αποθήκευση</button></div>
+  </form>`);
+  ui.sheet = { type: 'src', s };
+}
+
+/* ---------- Χειρισμός φορμών ---------- */
+function showErr(form, msg) { const p = form.querySelector('.err'); if (p) { p.textContent = msg; p.hidden = false; } }
+
+async function onSubmit(ev) {
+  const form = ev.target.closest('form[data-form]');
+  if (!form) return;
+  ev.preventDefault();
+  const fd = new FormData(form);
+  const type = form.dataset.form;
+
+  if (type === 'tx') {
+    const kind = fd.get('kind');
+    const amount = M.toCents(fd.get('amount'));
+    if (!(amount > 0)) return showErr(form, 'Βάλε ποσό.');
+    const t = { kind, amount, date: fd.get('date'), note: fd.get('note').trim() };
+    if (kind === 'expense') { t.env = fd.get('env'); if (!t.env) return showErr(form, 'Διάλεξε φάκελο.'); }
+    if (kind === 'income') { t.source = fd.get('source'); if (!t.source) return showErr(form, 'Διάλεξε πηγή εσόδου.'); }
+    if (kind === 'move') {
+      t.from = fd.get('from'); t.to = fd.get('to');
+      if (!t.from || !t.to || t.from === t.to) return showErr(form, 'Διάλεξε δύο διαφορετικούς φακέλους.');
+    }
+    if (kind !== 'move') t.account = fd.get('account');
+    const file = fd.get('receipt');
+    const old = ui.sheet.t;
+    if (file && file.size) t.receipt = await shrinkImage(file);
+    else if (old.receipt) t.receipt = old.receipt;
+    if (old.id) Object.assign(state.tx.find((x) => x.id === old.id), t, { env: t.env, source: t.source, from: t.from, to: t.to });
+    else state.tx.push({ id: M.uid(), created: Date.now(), ...t });
+    ui.month = M.ym(t.date);
+    closeSheet();
+    return commit(old.id ? 'Αποθηκεύτηκε' : `Καταχωρίστηκε ${money(amount)}`);
+  }
+
+  if (type === 'env') {
+    const name = fd.get('name').trim(), group = fd.get('group').trim();
+    const monthly = M.toCents(fd.get('monthly') || 0), opening = M.toCents(fd.get('opening') || 0);
+    if (!name || !group) return showErr(form, 'Συμπλήρωσε όνομα και ομάδα.');
+    if (Number.isNaN(monthly) || Number.isNaN(opening)) return showErr(form, 'Μη έγκυρο ποσό.');
+    const billAmount = M.toCents(fd.get('billAmount') || 0), billMonth = Number(fd.get('billMonth'));
+    const bill = billAmount > 0 && billMonth ? { amount: billAmount, month: billMonth, every: Number(fd.get('billEvery')) } : null;
+    let e = ui.sheet.e;
+    if (!e) {
+      e = { id: M.uid(), plan: [], order: Math.max(0, ...state.envelopes.map((x) => x.order)) + 1, archivedFrom: null };
+      state.envelopes.push(e);
+      M.setPlanAmount(e, ui.month < state.settings.startMonth ? state.settings.startMonth : ui.month, monthly);
+    } else {
+      e = envById(e.id);
+      M.setPlanAmount(e, ui.month, monthly);
+    }
+    Object.assign(e, { name, group, opening, keywords: fd.get('keywords'), autopay: fd.get('autopay') === 'on', bill });
+    closeSheet();
+    return commit('Ο φάκελος αποθηκεύτηκε');
+  }
+
+  if (type === 'src') {
+    const name = fd.get('name').trim();
+    const expected = M.toCents(fd.get('expected') || 0);
+    if (!name) return;
+    const s = ui.sheet.s ? srcById(ui.sheet.s.id) : (state.sources.push({ id: M.uid() }), state.sources[state.sources.length - 1]);
+    Object.assign(s, { name, expected: expected || 0, keywords: fd.get('keywords') });
+    closeSheet();
+    return commit('Αποθηκεύτηκε');
+  }
+
+  if (type === 'settings') {
+    const sm = fd.get('startMonth');
+    const old = state.settings.startMonth;
+    state.settings.startMonth = sm;
+    // το πλάνο κάθε φακέλου πρέπει να ξεκινά το αργότερο από τον μήνα έναρξης
+    for (const e of state.envelopes) if (e.plan[0] && e.plan[0].from === old) e.plan[0].from = sm;
+    state.settings.openingFree = M.toCents(fd.get('openingFree') || 0) || 0;
+    const accs = fd.get('accounts').split(',').map((s) => s.trim()).filter(Boolean);
+    if (accs.length) state.accounts = accs;
+    return commit('Οι ρυθμίσεις αποθηκεύτηκαν');
+  }
+}
+
+/* ---------- Ενέργειες ---------- */
+async function onClick(ev) {
+  const tabBtn = ev.target.closest('.tabbar button');
+  if (tabBtn) { ui.tab = tabBtn.dataset.tab; render(); window.scrollTo(0, 0); return; }
+  const el = ev.target.closest('[data-action]');
+  if (!el) return;
+  const a = el.dataset.action, id = el.dataset.id;
+
+  switch (a) {
+    case 'prev': ui.month = M.monthAdd(ui.month, -1); render(); break;
+    case 'next': ui.month = M.monthAdd(ui.month, 1); render(); break;
+    case 'today': ui.month = M.ym(M.todayISO()); render(); break;
+    case 'close': closeSheet(); break;
+    case 'add': txSheet({ kind: 'expense' }); break;
+    case 'move': txSheet({ kind: 'move' }); break;
+    case 'edit-tx': txSheet(state.tx.find((t) => t.id === id)); break;
+    case 'env-detail': case 'edit-env': envSheet(envById(id)); break;
+    case 'new-env': envSheet(null); break;
+    case 'new-src': srcSheet(null); break;
+    case 'edit-src': srcSheet(srcById(id)); break;
+    case 'filter-env': ui.txFilter = id; ui.tab = 'tx'; closeSheet(); render(); break;
+    case 'clear-filter': ui.txFilter = null; render(); break;
+    case 'del-tx': {
+      const t = ui.sheet.t;
+      const i = state.tx.findIndex((x) => x.id === t.id);
+      const [removed] = state.tx.splice(i, 1);
+      ui.undo = () => { state.tx.splice(i, 0, removed); commit('Επαναφέρθηκε'); };
+      closeSheet();
+      await store.save(state); render();
+      toast('Διαγράφηκε', 'Αναίρεση');
+      break;
+    }
+    case 'del-src': {
+      const s = ui.sheet.s;
+      if (state.tx.some((t) => t.source === s.id)) { showErr(el.closest('form'), 'Υπάρχουν κινήσεις με αυτή την πηγή.'); toast('Η πηγή έχει κινήσεις: άλλαξέ της όνομα αντί για διαγραφή.'); break; }
+      state.sources = state.sources.filter((x) => x.id !== s.id);
+      closeSheet(); commit('Διαγράφηκε');
+      break;
+    }
+    case 'archive-env': {
+      const e = envById(ui.sheet.e.id);
+      e.archivedFrom = e.archivedFrom ? null : ui.month;
+      closeSheet(); commit(e.archivedFrom ? 'Αρχειοθετήθηκε: δεν παίρνει πια μηνιαίο ποσό' : 'Ενεργός ξανά');
+      break;
+    }
+    case 'autopay': {
+      const drafts = M.autopayDrafts(state, ui.month, defaultDate());
+      for (const d of drafts) state.tx.push({ id: M.uid(), created: Date.now(), ...d });
+      commit(`Καταχωρίστηκαν ${drafts.length} πάγια`);
+      break;
+    }
+    case 'mic': listen(el.closest('form')); break;
+    case 'backup': backup(); break;
+    case 'csv': download(`fakeloi-${M.todayISO()}.csv`, M.toCSV(state), 'text/csv;charset=utf-8'); break;
+    case 'undo': if (ui.undo) { ui.undo(); ui.undo = null; } break;
+    case 'reset': confirmSheet('Θα σβηστούν όλες οι κινήσεις και οι ρυθμίσεις από αυτή τη συσκευή. Κράτησε πρώτα αντίγραφο.', 'Διαγραφή όλων', async () => {
+      state = seedState(M.ym(M.todayISO())); ui.month = state.settings.startMonth; await commit('Νέα αρχή');
+    }); break;
+    case 'confirm-yes': { const fn = ui.sheet?.fn; closeSheet(); if (fn) fn(); break; }
+  }
+}
+
+function onInput(ev) {
+  const el = ev.target;
+  if (el.dataset.action === 'kind') {
+    const form = el.closest('form');
+    form.querySelectorAll('[data-kind]').forEach((d) => (d.hidden = d.dataset.kind !== el.value));
+    form.querySelectorAll('[data-kind-not]').forEach((d) => (d.hidden = d.dataset.kindNot === el.value));
+  }
+  if (el.dataset.action === 'quick') applyQuick(el.closest('form'), el.value);
+  if (el.dataset.action === 'restore' && el.files[0]) restore(el.files[0]);
+}
+
+function applyQuick(form, text) {
+  const r = M.parseQuick(text, state);
+  if (r.amount) form.amount.value = (r.amount / 100).toFixed(2).replace('.', ',');
+  const kindInput = form.querySelector(`input[name=kind][value=${r.kind}]`);
+  if (kindInput && !kindInput.checked) { kindInput.checked = true; kindInput.dispatchEvent(new Event('change', { bubbles: true })); }
+  if (r.env) { const c = form.querySelector(`input[name=env][value="${r.env}"]`); if (c) c.checked = true; }
+  if (r.source) { const c = form.querySelector(`input[name=source][value="${r.source}"]`); if (c) c.checked = true; }
+  if (r.account) { const c = form.querySelector(`input[name=account][value="${CSS.escape(r.account)}"]`); if (c) c.checked = true; }
+}
+
+function listen(form) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  const rec = new SR();
+  rec.lang = 'el-GR'; rec.interimResults = false;
+  const btn = form.querySelector('.mic');
+  btn.classList.add('rec');
+  rec.onresult = (e) => { const text = e.results[0][0].transcript; form.quick.value = text; applyQuick(form, text); };
+  rec.onend = () => btn.classList.remove('rec');
+  rec.onerror = () => { btn.classList.remove('rec'); toast('Δεν ακούστηκε. Δοκίμασε ξανά ή γράψε.'); };
+  rec.start();
+}
+
+function confirmSheet(msg, yes, fn) {
+  openSheet(`<div class="form"><p>${esc(msg)}</p><div class="row-btns"><button class="btn" data-action="close">Άκυρο</button><button class="btn danger grow" data-action="confirm-yes">${esc(yes)}</button></div></div>`);
+  ui.sheet = { type: 'confirm', fn };
+}
+
+/* ---------- Αρχεία ---------- */
+function download(name, content, type) {
+  const blob = new Blob([content], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function backup() {
+  state.settings.lastBackup = Date.now();
+  const content = JSON.stringify(state, null, 1);
+  const name = `fakeloi-backup-${M.todayISO()}.json`;
+  const file = new File([content], name, { type: 'application/json' });
+  // Στο κινητό: κοινοποίηση (π.χ. σε Drive/email), αλλιώς λήψη
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Φάκελοι backup' }); } catch (_) { /* ακυρώθηκε */ }
+  } else download(name, content, 'application/json');
+  commit('Το αντίγραφο δημιουργήθηκε');
+}
+
+async function restore(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (!M.validateState(data)) throw new Error('bad');
+    confirmSheet(`Επαναφορά από ${file.name}; Θα αντικατασταθούν τα τωρινά δεδομένα (${state.tx.length} κινήσεις) με ${data.tx.length} κινήσεις.`, 'Επαναφορά', async () => {
+      state = data; await commit('Η επαναφορά ολοκληρώθηκε');
+    });
+  } catch (_) { toast('Το αρχείο δεν είναι έγκυρο αντίγραφο.'); }
+}
+
+function shrinkImage(file, max = 1000) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.6));
+    };
+    img.onerror = () => resolve(null);
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+/* ---------- Toast ---------- */
+let toastTimer;
+function toast(msg, action) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button data-action="undo">${esc(action)}</button>` : ''}`;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); ui.undo = null; }, action ? 5000 : 2200);
+}
+
+/* ---------- Χειρονομίες: σύρε αριστερά/δεξιά για αλλαγή μήνα ---------- */
+let touchX = null;
+document.addEventListener('touchstart', (e) => { if (!$('#sheet').hidden) return; touchX = e.touches[0].clientX; }, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  touchX = null;
+  if (Math.abs(dx) > 80 && ui.tab !== 'more') { ui.month = M.monthAdd(ui.month, dx < 0 ? 1 : -1); render(); }
+}, { passive: true });
+
+document.addEventListener('click', onClick);
+document.addEventListener('submit', onSubmit);
+document.addEventListener('change', onInput);
+document.addEventListener('input', (e) => { if (e.target.dataset.action === 'quick') onInput(e); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.sheet) closeSheet(); });
+
+init();

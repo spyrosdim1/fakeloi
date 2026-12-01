@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+*.json.bak
+fakeloi-backup-*.json
+
+# Προσωπικά δεδομένα: ποτέ στο repo
+*.json
+!manifest.webmanifest
+!package.json
+*.ods
+*.xlsx

@@ -1,0 +1,6 @@
+{
+  "name": "fakeloi",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test tests/model.test.mjs", "start": "python3 -m http.server 8080" }
+}
