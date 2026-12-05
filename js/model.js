@@ -125,7 +125,8 @@ export function freeBalance(state, upto) {
   return bal;
 }
 
-export function monthSummary(state, month) {
+export function monthSummary(state, month, curr = ym(todayISO())) {
+  const bNow = balancesAt(state, month, curr), bPrev = balancesAt(state, monthAdd(month, -1), curr);
   const inMonth = real(state).filter((t) => ym(t.date) === month);
   const income = sum(inMonth.filter((t) => t.kind === 'income'));
   const spent = sum(inMonth.filter((t) => t.kind === 'expense'));
@@ -133,12 +134,12 @@ export function monthSummary(state, month) {
   const prev = monthAdd(month, -1);
 
   const envs = state.envelopes
-    .filter((e) => !e.archivedFrom || e.archivedFrom > month || envelopeBalance(state, e.id, month) !== 0)
+    .filter((e) => !e.archivedFrom || e.archivedFrom > month || (bNow.env[e.id] || 0) !== 0)
     .map((env) => {
       const alloc = allocFor(env, month);
       const envSpent = sum(inMonth.filter((t) => t.kind === 'expense' && t.env === env.id));
-      const start = envelopeBalance(state, env.id, prev);
-      const end = envelopeBalance(state, env.id, month);
+      const start = bPrev.env[env.id] ?? envelopeBalance(state, env.id, prev);
+      const end = bNow.env[env.id] ?? envelopeBalance(state, env.id, month);
       return { env, alloc, spent: envSpent, start, end, available: start + alloc };
     });
 
@@ -155,7 +156,8 @@ export function monthSummary(state, month) {
     saved: income - spent,
     savingsRate: income > 0 ? (income - spent) / income : null,
     envelopesTotal: envs.reduce((a, e) => a + e.end, 0),
-    free: freeBalance(state, month),
+    free: bNow.free,
+    estimated: bNow.state && bNow.state !== 'past',
     negatives: envs.filter((e) => e.end < 0),
     groups, envs,
   };
@@ -173,7 +175,7 @@ export function billStatus(state, env, month) {
   // Αν πληρώθηκε ήδη στον μήνα πληρωμής, κοιτάμε την επόμενη δόση
   const paidThisMonth = due === month && real(state).some((t) => t.kind === 'expense' && t.env === env.id && ym(t.date) === month);
   const target = paidThisMonth ? monthAdd(due, every) : due;
-  const bal = envelopeBalance(state, env.id, month);
+  const bal = balancesAt(state, month).env[env.id] ?? envelopeBalance(state, env.id, month);
   const monthsLeft = monthsBetween(monthAdd(month, 1), target).length;
   let projected = bal;
   for (let i = 1; i <= monthsLeft; i++) projected += allocFor(env, monthAdd(month, i));
@@ -282,29 +284,47 @@ export function billDue(env, month) {
   return ((Number(month.slice(5, 7)) - env.bill.month) % every + every) % every === 0;
 }
 
-/** Μέσος όρος πραγματικών εξόδων των 3 τελευταίων ολοκληρωμένων μηνών (χωρίς δεδομένα: το μηνιαίο ποσό). */
+/** Μέσος όρος πραγματικών εξόδων των 3 τελευταίων μηνών που έχουν δεδομένα (χωρίς δεδομένα: το μηνιαίο ποσό). */
 export function avgSpend(state, env, curr) {
-  const months = [1, 2, 3].map((i) => monthAdd(curr, -i)).filter((m) => m >= state.settings.startMonth);
-  if (!months.length) return allocFor(env, curr);
   const tx = real(state);
+  const withData = new Set(tx.map((t) => ym(t.date)));
+  const months = [];
+  for (let i = 1; i <= 12 && months.length < 3; i++) {
+    const m = monthAdd(curr, -i);
+    if (m < state.settings.startMonth) break;
+    if (withData.has(m)) months.push(m);
+  }
+  if (!months.length) return allocFor(env, curr);
   const total = months.reduce((a, m) => a + sum(tx.filter((t) => t.kind === 'expense' && t.env === env.id && ym(t.date) === m)), 0);
   return Math.round(total / months.length);
 }
 
 /**
- * Πίνακας 12 μηνών. Περασμένοι μήνες: πραγματικά. Τρέχων και επόμενοι: εκτίμηση.
- * overrides: {envId: cents} δοκιμαστικό μηνιαίο ποσό από τον τρέχοντα μήνα (για το «τι θα γίνει αν»).
+ * Πίνακας 12 μηνών, υπολογισμένος σαν αλυσίδα από τον μήνα έναρξης.
+ * Ένας μήνας είναι «πραγματικός» αν έχει περάσει ΚΑΙ έχει έστω μία πραγματική κίνηση.
+ * Όλοι οι άλλοι (τρέχων, μελλοντικοί, και περασμένοι χωρίς δεδομένα) δείχνουν εκτίμηση.
+ * overrides: {envId | 'src:'+srcId: cents | {amount, from}}: δοκιμαστικά ποσά για το «τι θα γίνει αν».
  */
 export function yearGrid(state, year, curr, overrides = {}) {
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+  const start = state.settings.startMonth;
+  const last = months[11];
+  const chain = start <= last ? monthsBetween(start, last) : [];
   const tx = real(state), plan = plannedTx(state);
-  const alloc = (env, m) => {
-    const o = overrides[env.id];
-    if (o == null) return allocFor(env, m);
+  const byMonth = new Map();
+  for (const t of tx) { const m = ym(t.date); if (!byMonth.has(m)) byMonth.set(m, []); byMonth.get(m).push(t); }
+  const planByMonth = new Map();
+  for (const t of plan) { const m = ym(t.date); if (!planByMonth.has(m)) planByMonth.set(m, []); planByMonth.get(m).push(t); }
+  const isActual = (m) => m < curr && (byMonth.get(m) || []).length > 0;
+  const ov = (key, m, fallback) => {
+    const o = overrides[key];
+    if (o == null) return fallback;
     const amount = typeof o === 'number' ? o : o.amount;
-    const from = typeof o === 'number' || !o.from || o.from < curr ? curr : o.from;
-    return m >= from ? amount : allocFor(env, m);
+    const from = typeof o === 'number' ? curr : o.from || curr;
+    return m >= from ? amount : fallback;
   };
+  const stateOf = (m) => (m < start ? 'pre' : isActual(m) ? 'past' : m === curr ? 'current' : m < curr ? 'est' : 'future');
+
   const envs = state.envelopes
     .filter((e) => !e.archivedFrom || e.archivedFrom > months[0] || envelopeBalance(state, e.id, months[0]) !== 0)
     .sort((a, b) => a.order - b.order);
@@ -312,67 +332,90 @@ export function yearGrid(state, year, curr, overrides = {}) {
   const rows = envs.map((env) => {
     const type = forecastType(env);
     const baseline = type === 'avg' ? avgSpend(state, env, curr) : 0;
-    let prev = null;
-    const cells = months.map((m) => {
-      const mine = (t) => ym(t.date) === m && (t.env === env.id || t.from === env.id || t.to === env.id);
-      const actualSpent = sum(tx.filter((t) => mine(t) && t.kind === 'expense' && t.env === env.id));
-      const planned = plan.filter((t) => mine(t) && t.kind === 'expense');
-      const plannedSum = sum(planned);
-      const a = alloc(env, m);
-      if (m < state.settings.startMonth) return { m, alloc: 0, spent: 0, end: 0, state: 'pre', planned, bill: 0 };
-      if (m < curr) {
-        const end = envelopeBalance(state, env.id, m);
-        prev = end;
-        return { m, alloc: a, spent: actualSpent, end, state: 'past', planned, bill: 0 };
+    let prev = envelopeBalance(state, env.id, monthAdd(start, -1));
+    const all = new Map();
+    for (const m of chain) {
+      const list = byMonth.get(m) || [];
+      const actualSpent = sum(list.filter((t) => t.kind === 'expense' && t.env === env.id));
+      const moves = list.filter((t) => t.kind === 'move').reduce((x, t) => x + (t.to === env.id ? t.amount : 0) - (t.from === env.id ? t.amount : 0), 0);
+      const planned = (planByMonth.get(m) || []).filter((t) => t.kind === 'expense' && t.env === env.id);
+      const a = ov(env.id, m, allocFor(env, m));
+      const st = stateOf(m);
+      let spent, bill = 0;
+      if (st === 'past') spent = actualSpent;
+      else {
+        const plannedSum = sum(planned);
+        bill = billDue(env, m) && !plannedSum && !actualSpent ? env.bill.amount : 0;
+        const variable = type === 'avg' ? Math.max(0, baseline - actualSpent) : 0;
+        spent = actualSpent + plannedSum + bill + variable;
       }
-      if (prev === null) prev = envelopeBalance(state, env.id, monthAdd(m, -1));
-      const moves = tx.filter((t) => mine(t) && t.kind === 'move').reduce((x, t) => x + (t.to === env.id ? t.amount : 0) - (t.from === env.id ? t.amount : 0), 0);
-      const bill = billDue(env, m) && !plannedSum && !actualSpent ? env.bill.amount : 0;
-      const variable = type === 'avg' ? Math.max(0, baseline - actualSpent) : 0;
-      const spent = actualSpent + plannedSum + bill + variable;
       const end = prev + a + moves - spent;
+      all.set(m, { m, alloc: a, spent, end, state: st, planned, bill, actualSpent });
       prev = end;
-      return { m, alloc: a, spent, end, state: m === curr ? 'current' : 'future', planned, bill, actualSpent };
-    });
+    }
+    const cells = months.map((m) => all.get(m) || { m, alloc: 0, spent: 0, end: 0, state: 'pre', planned: [], bill: 0, actualSpent: 0 });
     return { env, type, baseline, cells };
   });
 
-  const incomeRows = state.sources.map((src) => ({
-    src,
-    cells: months.map((m) => {
-      const act = sum(tx.filter((t) => t.kind === 'income' && t.source === src.id && ym(t.date) === m));
-      const exp = sourceExpected(src, m);
-      if (m < state.settings.startMonth) return { m, value: act, actual: act, expected: exp, state: 'pre' };
-      if (m < curr) return { m, value: act, actual: act, expected: exp, state: 'past' };
-      // μόλις περαστεί πραγματικό έσοδο, μετράει αυτό· αλλιώς το αναμενόμενο
-      return { m, value: act > 0 ? act : exp, actual: act, expected: exp, state: m === curr ? 'current' : 'future' };
-    }),
-  }));
+  const srcValue = (src, m) => {
+    const act = sum((byMonth.get(m) || []).filter((t) => t.kind === 'income' && t.source === src.id));
+    const exp = ov('src:' + src.id, m, sourceExpected(src, m));
+    const st = stateOf(m);
+    return { m, value: st === 'past' ? act : act > 0 ? act : exp, actual: act, expected: exp, state: st };
+  };
+  const incomeRows = state.sources.map((src) => ({ src, cells: months.map((m) => (m < start ? { m, value: 0, actual: 0, expected: 0, state: 'pre' } : srcValue(src, m))) }));
   const groupTotals = [...new Set(rows.map((r) => r.env.group))].map((name) => ({
     name, cells: months.map((m, i) => rows.filter((r) => r.env.group === name).reduce((a, r) => a + r.cells[i].spent, 0)),
   }));
-  let prevFree = null;
+
+  // «Για μοίρασμα»: αλυσίδα από την έναρξη
+  let prevFree = freeBalance(state, monthAdd(start, -1));
+  const freeAt = new Map(), incomeAt = new Map();
+  for (const m of chain) {
+    const list = byMonth.get(m) || [];
+    const unknown = sum(list.filter((t) => t.kind === 'income' && !state.sources.some((x) => x.id === t.source)));
+    const income = state.sources.reduce((a, src) => a + srcValue(src, m).value, 0) + unknown;
+    const allocated = envs.reduce((a, env) => a + ov(env.id, m, allocFor(env, m)), 0);
+    const freeMoves = list.filter((t) => t.kind === 'move').reduce((x, t) => x + (t.to === FREE ? t.amount : 0) - (t.from === FREE ? t.amount : 0), 0);
+    const freeSpent = sum(list.filter((t) => t.kind === 'expense' && t.env === FREE));
+    prevFree = prevFree + income - allocated + freeMoves - freeSpent;
+    freeAt.set(m, prevFree); incomeAt.set(m, income);
+  }
+
   const totals = months.map((m, i) => {
-    const inM = tx.filter((t) => ym(t.date) === m);
-    const actualIncome = sum(inM.filter((t) => t.kind === 'income'));
-    const unknownSrc = sum(inM.filter((t) => t.kind === 'income' && !state.sources.some((s) => s.id === t.source)));
-    const income = incomeRows.reduce((a, r) => a + r.cells[i].value, 0) + unknownSrc;
+    const st = stateOf(m);
+    if (st === 'pre') return { m, income: 0, allocated: 0, spent: 0, saved: 0, envelopes: 0, free: 0, state: 'pre' };
+    const income = incomeAt.get(m);
     const allocated = rows.reduce((x, r) => x + r.cells[i].alloc, 0);
-    const spent = rows.reduce((x, r) => x + r.cells[i].spent, 0) + sum(inM.filter((t) => t.kind === 'expense' && t.env === FREE));
+    const spent = rows.reduce((x, r) => x + r.cells[i].spent, 0) + sum((byMonth.get(m) || []).filter((t) => t.kind === 'expense' && t.env === FREE));
     const envelopes = rows.reduce((x, r) => x + r.cells[i].end, 0);
-    let free;
-    if (m < curr) free = freeBalance(state, m);
-    else {
-      if (prevFree === null) prevFree = freeBalance(state, monthAdd(m, -1));
-      const freeMoves = inM.filter((t) => t.kind === 'move').reduce((x, t) => x + (t.to === FREE ? t.amount : 0) - (t.from === FREE ? t.amount : 0), 0);
-      const freeSpent = sum(inM.filter((t) => t.kind === 'expense' && t.env === FREE));
-      free = prevFree + income - allocated + freeMoves - freeSpent;
-    }
-    prevFree = free;
-    if (m < state.settings.startMonth) return { m, income: actualIncome, allocated: 0, spent: 0, saved: 0, envelopes: 0, free: 0, state: 'pre' };
-    return { m, income, allocated, spent, saved: income - spent, envelopes, free, state: m < curr ? 'past' : m === curr ? 'current' : 'future' };
+    return { m, income, allocated, spent, saved: income - spent, envelopes, free: freeAt.get(m), state: st };
   });
   return { year, months, rows, totals, incomeRows, groupTotals };
+}
+
+/* Υπόλοιπα (με εκτίμηση για μήνες χωρίς δεδομένα) στο τέλος του μήνα m, με μνήμη ανά κατάσταση. */
+const memo = new WeakMap();
+export function invalidate(state) { memo.delete(state); }
+export function balancesAt(state, m, curr = ym(todayISO())) {
+  if (m < state.settings.startMonth) {
+    const env = {};
+    for (const e of state.envelopes) env[e.id] = envelopeBalance(state, e.id, m);
+    return { env, free: freeBalance(state, m) };
+  }
+  // αποτύπωμα: αν αλλάξει οτιδήποτε στα δεδομένα, η μνήμη αδειάζει (οι αποδείξεις δεν μετράνε)
+  const fp = JSON.stringify([state.settings.startMonth, state.settings.openingFree, state.envelopes, state.sources,
+    state.tx.map((t) => [t.id, t.kind, t.amount, t.date, t.env, t.source, t.from, t.to, t.planned])]);
+  let cache = memo.get(state);
+  if (!cache || cache.fp !== fp) { cache = new Map(); cache.fp = fp; memo.set(state, cache); }
+  const key = m.slice(0, 4) + '|' + curr;
+  let g = cache.get(key);
+  if (!g) cache.set(key, (g = yearGrid(state, m.slice(0, 4), curr)));
+  const i = Number(m.slice(5, 7)) - 1;
+  const env = {};
+  for (const r of g.rows) env[r.env.id] = r.cells[i].end;
+  for (const e of state.envelopes) if (!(e.id in env)) env[e.id] = envelopeBalance(state, e.id, m);
+  return { env, free: g.totals[i].free, state: g.totals[i].state };
 }
 
 /** Προγραμματισμένες πληρωμές που πέρασε ο μήνας τους και δεν επιβεβαιώθηκαν. */

@@ -231,3 +231,37 @@ test('τρέχων μήνας: το πραγματικό έσοδο αντικα
   assert.equal(g.incomeRows[0].cells[1].value, 158000);
   assert.equal(g.incomeRows[0].cells[2].value, 160000);
 });
+
+test('έναρξη Ιανουάριο: περασμένοι μήνες χωρίς δεδομένα = εκτίμηση, με δεδομένα = πραγματικά', () => {
+  const s = S();
+  s.settings.startMonth = '2026-01';
+  for (const e of s.envelopes) e.plan[0].from = '2026-01';
+  s.sources[0].expected = 200000;
+  const fuel = env(s, 'Βενζίνη'); // avg, 100/μήνα
+  s.tx.push({ id: 'm', kind: 'expense', env: fuel.id, amount: 13000, date: '2026-03-10' });
+  const g = M.yearGrid(s, '2026', '2026-12');
+  assert.equal(g.totals[0].state, 'est');
+  assert.equal(g.totals[2].state, 'past');
+  assert.equal(g.incomeRows[0].cells[0].value, 200000); // Ιαν: εκτίμηση εσόδων
+  assert.equal(g.incomeRows[0].cells[2].value, 0); // Μαρ: πραγματικός, δεν πέρασε έσοδο
+  const f = g.rows.find((r) => r.env.id === fuel.id).cells;
+  assert.equal(g.rows.find((r) => r.env.id === fuel.id).baseline, 13000); // μέσος όρος μόνο από μήνες με δεδομένα
+  assert.equal(f[1].end, -6000); // Ιαν/Φεβ εκτίμηση: 100 - 130 τον μήνα
+  assert.equal(f[2].end, -9000); // Μαρ πραγματικό: -60 + 100 - 130
+  // ο μήνας του Excel: συνέπεια με τη σύνοψη μήνα
+  assert.equal(M.monthSummary(s, '2026-03', '2026-12').envs.find((x) => x.env.id === fuel.id).end, -9000);
+});
+
+test('τι θα γίνει αν: από περασμένο μήνα και για έσοδα', () => {
+  const s = S();
+  s.settings.startMonth = '2026-01';
+  for (const e of s.envelopes) e.plan[0].from = '2026-01';
+  const sv = env(s, 'Σέρβις'); sv.forecast = 'save';
+  const base = M.yearGrid(s, '2026', '2026-12');
+  const w = M.yearGrid(s, '2026', '2026-12', { [sv.id]: { amount: 5000, from: '2026-01' }, ['src:' + s.sources[0].id]: { amount: 150000, from: '2026-06' } });
+  const b1 = base.rows.find((r) => r.env.id === sv.id).cells, w1 = w.rows.find((r) => r.env.id === sv.id).cells;
+  assert.equal(w1[11].end - b1[11].end, 2000 * 12);
+  assert.equal(w.incomeRows[0].cells[4].value, 0);
+  assert.equal(w.incomeRows[0].cells[5].value, 150000);
+  assert.equal(w.totals[11].free - base.totals[11].free, 150000 * 7 - 2000 * 12);
+});
