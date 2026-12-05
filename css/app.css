@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --bg: #f3f5f4; --card: #fff; --text: #17201e; --muted: #66726f; --line: #e3e8e6;
   --accent: #0f766e; --accent-soft: #d5efeb; --pos: #15803d; --neg: #c2410c; --warn: #a16207;
@@ -239,3 +240,34 @@ label.from select { flex: 1; min-height: 40px; padding: 6px 10px; }
 .inc-card { background: var(--inc-bg); } .inc-card h2, .inc-card b { color: var(--inc-text); }
 .em.est { font-style: italic; color: var(--muted); }
 table.g td.est { font-style: italic; color: var(--muted); }
+
+/* ---------- Μπάρα κλεισίματος, αρχικοποίηση, μήνας ---------- */
+.closebar { padding: 12px 16px; }
+.closebar .cb-top { display: flex; justify-content: space-between; align-items: baseline; font-size: .92rem; }
+.closebar input[type=range] { width: 100%; padding: 0; min-height: 36px; border: 0; background: none; accent-color: var(--accent); }
+.closebar small { display: block; }
+table.g th.closed button { color: var(--text); }
+table.g th .lock { font-size: .6rem; margin-right: 1px; }
+.chart .est { opacity: .45; }
+.state-chip { display: inline-block; margin: 0 0 10px; padding: 6px 12px; border-radius: 999px; font-size: .82rem; background: var(--accent-soft); color: var(--text); }
+.state-chip.closed { background: var(--inc-bg); color: var(--inc-text); }
+.hero em { display: block; font-style: normal; color: var(--muted); font-size: .78rem; }
+.env-top b { text-align: right; }
+.env-top b .pc { display: block; font-weight: 500; }
+.seg.scope { margin-top: 2px; }
+.warn-line { margin: 8px 0 0; font-size: .85rem; color: var(--warn); }
+.init-sum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; background: var(--bg); padding: 10px; border-radius: 12px; }
+.init-sum span { display: block; font-size: .72rem; color: var(--muted); }
+.init-sum b { font-size: 1.05rem; }
+.ir { padding: 8px 0; border-top: 1px solid var(--line); }
+.grp + .ir { border-top: 0; }
+.ir-top { display: flex; align-items: center; gap: 8px; }
+.ir-name { flex: 1; text-align: left; font-weight: 600; color: var(--accent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 0; }
+.ir-top select { width: auto; min-height: 38px; padding: 4px 6px; font-size: .82rem; }
+.ir-amt { width: 82px !important; flex: none; text-align: right; font-weight: 700; min-height: 40px; padding: 6px 8px; }
+.eur { color: var(--muted); }
+.ir-bill { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: .85rem; color: var(--muted); }
+.ir-bill input { width: 72px; min-height: 36px; padding: 4px 8px; text-align: right; }
+.ir-bill select { width: auto; min-height: 36px; padding: 4px 6px; font-size: .82rem; }
+.inc-card .ir-name { color: var(--inc-text); }
+.init > .row-btns:last-child { position: sticky; bottom: calc(var(--tab-h) + var(--safe-b) + 8px); z-index: 5; margin: 0 0 12px; }

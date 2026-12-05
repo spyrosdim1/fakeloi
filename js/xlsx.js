@@ -102,8 +102,8 @@ export function workbook(sheets) {
 /* ---------- Το βιβλίο του έτους ---------- */
 export function yearWorkbook(state, g) {
   const eur = (c) => c / 100;
-  const head = [{ v: 'Φάκελος', s: 7 }, ...g.months.map((m) => ({ v: M.monthLabel(m), s: 7 })), { v: 'Σύνολο', s: 7 }];
-  const cellStyle = (c, key) => (key === 'end' && c.end < 0 ? 5 : c.planned.length || c.bill ? 6 : c.state === 'past' ? 2 : 4);
+  const head = [{ v: 'Κατηγορία', s: 7 }, ...g.months.map((m) => ({ v: (m <= `${g.year}-${String((state.settings.closed || {})[g.year] || 0).padStart(2, '0')}` ? '🔒 ' : '') + M.monthLabel(m), s: 7 })), { v: 'Σύνολο', s: 7 }];
+  const cellStyle = (c, key) => (key === 'end' && c.end < 0 ? 5 : c.payment ? 6 : c.state === 'past' ? 2 : 4);
   const grid = (key) => {
     const rows = [head];
     for (const gr of [...new Set(g.rows.map((r) => r.env.group))]) {
@@ -121,21 +121,21 @@ export function yearWorkbook(state, g) {
     for (const gt of g.groupTotals) rows.push(['   ' + gt.name, ...gt.cells.map((v, i) => ({ v: eur(v), s: g.totals[i].state === 'past' ? 2 : 4 })), { v: eur(gt.cells.reduce((a, v) => a + v, 0)), s: 3 }]);
     rows.push([{ v: 'Έξοδα % εσόδων', s: 1 }, ...g.totals.map((t) => (t.income > 0 ? `${Math.round((t.spent / t.income) * 100)}%` : '')), '']);
     rows.push(tot('Αποταμίευση', 'saved', true), tot('Σε φακέλους', 'envelopes'), tot('Για μοίρασμα', 'free'));
-    rows.push([], [{ v: 'Πλάγια γκρι = εκτίμηση · κίτρινο = πληρωμή · κόκκινο = αρνητικό υπόλοιπο' }]);
+    rows.push([], [{ v: '🔒 = κλειστός μήνας (πραγματικά) · πλάγια γκρι = ανοιχτός (αρχικοποίηση) · κίτρινο = πληρωμή κουμπαρά · κόκκινο = αρνητικό υπόλοιπο' }]);
     return rows;
   };
   const kinds = { expense: 'Έξοδο', income: 'Έσοδο', move: 'Μεταφορά' };
   const name = (id) => (id === M.FREE ? 'Ελεύθερα' : state.envelopes.find((e) => e.id === id)?.name || '');
-  const txRows = [['Ημερομηνία', 'Είδος', 'Ποσό', 'Φάκελος / Πηγή', 'Προς', 'Λογαριασμός', 'Σημείωση', 'Κατάσταση'].map((v) => ({ v, s: 7 }))];
+  const txRows = [['Ημερομηνία', 'Είδος', 'Ποσό', 'Κατηγορία / Πηγή', 'Προς', 'Λογαριασμός', 'Σημείωση'].map((v) => ({ v, s: 7 }))];
   for (const t of state.tx.filter((t) => t.date.startsWith(g.year)).sort((a, b) => a.date.localeCompare(b.date))) {
-    txRows.push([t.date, kinds[t.kind], { v: eur(t.amount), s: t.planned ? 4 : 2 },
+    txRows.push([t.date, kinds[t.kind], { v: eur(t.amount), s: 2 },
       t.kind === 'income' ? state.sources.find((s) => s.id === t.source)?.name || '' : t.kind === 'move' ? name(t.from) : name(t.env),
-      t.kind === 'move' ? name(t.to) : '', t.account || '', t.note || '', t.planned ? 'Προγραμματισμένη' : '']);
+      t.kind === 'move' ? name(t.to) : '', t.account || '', t.note || '']);
   }
   const w = [24, ...g.months.map(() => 12), 13];
   return workbook([
     { name: `Υπόλοιπα ${g.year}`, rows: grid('end'), widths: w, freeze: [1, 1] },
     { name: `Έξοδα ${g.year}`, rows: grid('spent'), widths: w, freeze: [1, 1] },
-    { name: `Κινήσεις ${g.year}`, rows: txRows, widths: [12, 11, 12, 24, 18, 13, 30, 17], freeze: [0, 1] },
+    { name: `Κινήσεις ${g.year}`, rows: txRows, widths: [12, 11, 12, 24, 18, 13, 30], freeze: [0, 1] },
   ]);
 }
