@@ -52,6 +52,22 @@ export const money = (c, round = false) => (round ? fmt0 : fmt).format((c || 0) 
 export const real = (state) => state.tx.filter((t) => !t.planned);
 export const plannedTx = (state) => state.tx.filter((t) => t.planned);
 
+/* ---------- Πηγές εσόδων ---------- */
+// src.plan: [{from, amount}] όπως στους φακέλους· παλιά δεδομένα έχουν μόνο src.expected.
+export function sourceExpected(src, month) {
+  if (!src.plan || !src.plan.length) return src.expected || 0;
+  let amt = 0;
+  for (const p of src.plan) if (p.from <= month) amt = p.amount;
+  return amt;
+}
+export function setSourceExpected(state, src, month, amount) {
+  if (!src.plan || !src.plan.length) src.plan = [{ from: state.settings.startMonth, amount: src.expected || 0 }];
+  setPlanAmount(src, month < state.settings.startMonth ? state.settings.startMonth : month, amount);
+  src.expected = sourceExpected(src, '9999-12');
+  return src;
+}
+export const expectedIncomeFor = (state, month) => state.sources.reduce((a, s) => a + sourceExpected(s, month), 0);
+
 /* ---------- Φάκελοι ---------- */
 // env.plan: [{from:'YYYY-MM', amount:cents}] ταξινομημένο. Το ποσό ισχύει από εκείνο τον μήνα και μετά,
 // οπότε αλλαγή ποσού δεν ξαναγράφει το παρελθόν.
@@ -113,7 +129,7 @@ export function monthSummary(state, month) {
   const inMonth = real(state).filter((t) => ym(t.date) === month);
   const income = sum(inMonth.filter((t) => t.kind === 'income'));
   const spent = sum(inMonth.filter((t) => t.kind === 'expense'));
-  const expectedIncome = state.sources.reduce((a, s) => a + (s.expected || 0), 0);
+  const expectedIncome = expectedIncomeFor(state, month);
   const prev = monthAdd(month, -1);
 
   const envs = state.envelopes
@@ -282,7 +298,13 @@ export function avgSpend(state, env, curr) {
 export function yearGrid(state, year, curr, overrides = {}) {
   const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
   const tx = real(state), plan = plannedTx(state);
-  const alloc = (env, m) => (overrides[env.id] != null && m >= curr ? overrides[env.id] : allocFor(env, m));
+  const alloc = (env, m) => {
+    const o = overrides[env.id];
+    if (o == null) return allocFor(env, m);
+    const amount = typeof o === 'number' ? o : o.amount;
+    const from = typeof o === 'number' || !o.from || o.from < curr ? curr : o.from;
+    return m >= from ? amount : allocFor(env, m);
+  };
   const envs = state.envelopes
     .filter((e) => !e.archivedFrom || e.archivedFrom > months[0] || envelopeBalance(state, e.id, months[0]) !== 0)
     .sort((a, b) => a.order - b.order);
@@ -315,12 +337,26 @@ export function yearGrid(state, year, curr, overrides = {}) {
     return { env, type, baseline, cells };
   });
 
-  const expected = state.sources.reduce((a, s) => a + (s.expected || 0), 0);
+  const incomeRows = state.sources.map((src) => ({
+    src,
+    cells: months.map((m) => {
+      const act = sum(tx.filter((t) => t.kind === 'income' && t.source === src.id && ym(t.date) === m));
+      const exp = sourceExpected(src, m);
+      if (m < state.settings.startMonth) return { m, value: act, actual: act, expected: exp, state: 'pre' };
+      if (m < curr) return { m, value: act, actual: act, expected: exp, state: 'past' };
+      // μόλις περαστεί πραγματικό έσοδο, μετράει αυτό· αλλιώς το αναμενόμενο
+      return { m, value: act > 0 ? act : exp, actual: act, expected: exp, state: m === curr ? 'current' : 'future' };
+    }),
+  }));
+  const groupTotals = [...new Set(rows.map((r) => r.env.group))].map((name) => ({
+    name, cells: months.map((m, i) => rows.filter((r) => r.env.group === name).reduce((a, r) => a + r.cells[i].spent, 0)),
+  }));
   let prevFree = null;
   const totals = months.map((m, i) => {
     const inM = tx.filter((t) => ym(t.date) === m);
     const actualIncome = sum(inM.filter((t) => t.kind === 'income'));
-    const income = m < curr ? actualIncome : Math.max(actualIncome, expected);
+    const unknownSrc = sum(inM.filter((t) => t.kind === 'income' && !state.sources.some((s) => s.id === t.source)));
+    const income = incomeRows.reduce((a, r) => a + r.cells[i].value, 0) + unknownSrc;
     const allocated = rows.reduce((x, r) => x + r.cells[i].alloc, 0);
     const spent = rows.reduce((x, r) => x + r.cells[i].spent, 0) + sum(inM.filter((t) => t.kind === 'expense' && t.env === FREE));
     const envelopes = rows.reduce((x, r) => x + r.cells[i].end, 0);
@@ -336,7 +372,7 @@ export function yearGrid(state, year, curr, overrides = {}) {
     if (m < state.settings.startMonth) return { m, income: actualIncome, allocated: 0, spent: 0, saved: 0, envelopes: 0, free: 0, state: 'pre' };
     return { m, income, allocated, spent, saved: income - spent, envelopes, free, state: m < curr ? 'past' : m === curr ? 'current' : 'future' };
   });
-  return { year, months, rows, totals };
+  return { year, months, rows, totals, incomeRows, groupTotals };
 }
 
 /** Προγραμματισμένες πληρωμές που πέρασε ο μήνας τους και δεν επιβεβαιώθηκαν. */

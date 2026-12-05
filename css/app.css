@@ -218,3 +218,19 @@ table.g td.neg { background: var(--bad-bg); color: var(--neg); font-style: norma
 .tabbar button { font-size: .68rem; }
 .sheet .form:not(:last-child) > .row-btns:last-child { position: static; margin: 4px 0 0; padding: 0; border: 0; }
 table.g td.pre { color: var(--line); text-align: center; padding: 9px 8px; min-width: 52px; }
+/* Σύνολα: έσοδα / έξοδα με ανάπτυξη */
+:root { --inc-bg: #e6f4ea; --inc-text: #166534; }
+@media (prefers-color-scheme: dark) { :root { --inc-bg: #12291b; --inc-text: #86efac; } }
+table.g tr.inc td, table.g tr.inc td.stick { background: var(--inc-bg); color: var(--inc-text); }
+table.g tr.inc td button { color: var(--inc-text); }
+table.g tr.tot td.stick button { font-weight: 700; color: inherit; padding: 0; text-align: left; }
+table.g tr.tot.inc td.stick button { color: var(--inc-text); }
+table.g tr.sub td { font-size: .78rem; }
+table.g tr.sub td.stick, table.g tr.sub td.stick button { padding-left: 14px; font-weight: 500; }
+table.g tr.sub.inc td.stick button { color: var(--inc-text); padding-left: 0; }
+table.g tr.exp td, table.g tr.exp td.stick { background: var(--bg); }
+.pc { display: block; font-size: .68rem; color: var(--muted); font-style: normal; font-weight: 500; }
+.env-sub .pc { display: inline; font-size: .75rem; color: var(--accent); }
+.calc.inc { background: var(--inc-bg); } .calc.inc span { color: var(--inc-text); }
+label.from { flex-direction: row !important; align-items: center; gap: 10px; margin-top: 10px; font-size: .9rem; color: var(--muted); display: flex; }
+label.from select { flex: 1; min-height: 40px; padding: 6px 10px; }

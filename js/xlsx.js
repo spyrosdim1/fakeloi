@@ -115,7 +115,12 @@ export function yearWorkbook(state, g) {
     }
     rows.push([]);
     const tot = (label, k, sumUp) => [{ v: label, s: 1 }, ...g.totals.map((t) => ({ v: eur(t[k]), s: t.state === 'past' ? 3 : 4 })), sumUp ? { v: eur(g.totals.reduce((a, t) => a + t[k], 0)), s: 3 } : ''];
-    rows.push(tot('Έσοδα', 'income', true), tot('Έξοδα', 'spent', true), tot('Αποταμίευση', 'saved', true), tot('Σε φακέλους', 'envelopes'), tot('Για μοίρασμα', 'free'));
+    rows.push(tot('Έσοδα', 'income', true));
+    for (const r of g.incomeRows) rows.push(['   ' + r.src.name, ...r.cells.map((c) => ({ v: eur(c.value), s: c.state === 'past' ? 2 : 4 })), { v: eur(r.cells.reduce((a, c) => a + c.value, 0)), s: 3 }]);
+    rows.push(tot('Έξοδα', 'spent', true));
+    for (const gt of g.groupTotals) rows.push(['   ' + gt.name, ...gt.cells.map((v, i) => ({ v: eur(v), s: g.totals[i].state === 'past' ? 2 : 4 })), { v: eur(gt.cells.reduce((a, v) => a + v, 0)), s: 3 }]);
+    rows.push([{ v: 'Έξοδα % εσόδων', s: 1 }, ...g.totals.map((t) => (t.income > 0 ? `${Math.round((t.spent / t.income) * 100)}%` : '')), '']);
+    rows.push(tot('Αποταμίευση', 'saved', true), tot('Σε φακέλους', 'envelopes'), tot('Για μοίρασμα', 'free'));
     rows.push([], [{ v: 'Πλάγια γκρι = εκτίμηση · κίτρινο = πληρωμή · κόκκινο = αρνητικό υπόλοιπο' }]);
     return rows;
   };

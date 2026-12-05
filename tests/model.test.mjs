@@ -184,3 +184,50 @@ test('σύνολα έτους: έσοδα αναμενόμενα στο μέλλ
   assert.equal(g.totals[0].free, dec + 200000 - allocated);
   assert.equal(g.totals[1].free, dec + 2 * (200000 - allocated));
 });
+
+test('έσοδα ανά πηγή: αναμενόμενο ποσό που αλλάζει από κάποιον μήνα', () => {
+  const s = S();
+  const [sal, other] = s.sources;
+  sal.expected = 160000; other.expected = 80000;
+  M.setSourceExpected(s, other, '2027-05', 30000);
+  assert.equal(M.sourceExpected(other, '2027-04'), 80000);
+  assert.equal(M.sourceExpected(other, '2027-05'), 30000);
+  assert.equal(M.expectedIncomeFor(s, '2027-06'), 190000);
+  s.tx.push({ id: 'i', kind: 'income', source: sal.id, amount: 155000, date: '2027-01-03' });
+  const g = M.yearGrid(s, '2027', '2027-02');
+  const rs = g.incomeRows.find((r) => r.src.id === sal.id);
+  assert.equal(rs.cells[0].value, 155000); // Ιαν: πραγματικό
+  assert.equal(rs.cells[1].value, 160000); // Φεβ: αναμενόμενο
+  assert.equal(g.totals[4].income, 190000); // Μάιος: 1600 + 300
+  assert.equal(g.totals[0].income, 155000);
+});
+
+test('σύνολα ομάδων εξόδων = σύνολο εξόδων', () => {
+  const s = S();
+  s.tx.push({ id: 'e', kind: 'expense', env: env(s, 'Βενζίνη').id, amount: 4500, date: '2027-01-04' });
+  const g = M.yearGrid(s, '2027', '2027-02');
+  for (let i = 0; i < 12; i++) {
+    assert.equal(g.groupTotals.reduce((a, gt) => a + gt.cells[i], 0), g.totals[i].spent);
+  }
+  assert.equal(g.groupTotals.find((x) => x.name === 'Αυτοκίνητο').cells[0], 4500); // Ιαν: περασμένος → μόνο πραγματικά
+});
+
+test('τι θα γίνει αν: από συγκεκριμένο μήνα', () => {
+  const s = S();
+  const ins = env(s, 'Ασφάλεια');
+  const base = M.yearGrid(s, '2027', '2027-01').rows.find((r) => r.env.id === ins.id).cells;
+  const w = M.yearGrid(s, '2027', '2027-01', { [ins.id]: { amount: 8000, from: '2027-05' } }).rows.find((r) => r.env.id === ins.id).cells;
+  assert.equal(w[3].end, base[3].end); // Απρ ίδιο
+  assert.equal(w[4].alloc, 8000);
+  assert.equal(w[11].end - base[11].end, 3000 * 8); // Μάι–Δεκ
+});
+
+test('τρέχων μήνας: το πραγματικό έσοδο αντικαθιστά το αναμενόμενο', () => {
+  const s = S();
+  const sal = s.sources[0];
+  sal.expected = 160000;
+  s.tx.push({ id: 'i', kind: 'income', source: sal.id, amount: 158000, date: '2027-02-05' });
+  const g = M.yearGrid(s, '2027', '2027-02');
+  assert.equal(g.incomeRows[0].cells[1].value, 158000);
+  assert.equal(g.incomeRows[0].cells[2].value, 160000);
+});
