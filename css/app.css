@@ -271,3 +271,14 @@ table.g th .lock { font-size: .6rem; margin-right: 1px; }
 .ir-bill select { width: auto; min-height: 36px; padding: 4px 6px; font-size: .82rem; }
 .inc-card .ir-name { color: var(--inc-text); }
 .init > .row-btns:last-child { position: sticky; bottom: calc(var(--tab-h) + var(--safe-b) + 8px); z-index: 5; margin: 0 0 12px; }
+
+/* ---------- Πραγματικά μήνα ---------- */
+.btn.wide { display: block; width: 100%; margin: 10px 0 12px; }
+.closebar .btn.wide { margin: 10px 0 0; }
+.ir-name.plain { color: var(--text); }
+.ir-exp { font-size: .74rem; color: var(--muted); white-space: nowrap; }
+.ir .err { font-size: .82rem; margin-top: 4px; }
+.ir small.muted { display: block; font-size: .75rem; margin-top: 2px; }
+.close-check { background: var(--card); padding: 12px 14px; border-radius: var(--r); margin: 0 0 12px; font-size: .92rem; }
+.close-check { display: flex; align-items: center; gap: 10px; color: var(--text); }
+.close-check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent); flex: none; }

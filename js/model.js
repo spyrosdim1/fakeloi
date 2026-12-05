@@ -232,6 +232,60 @@ export function autopayDrafts(state, month, date) {
     .map((e) => ({ kind: 'expense', env: e.id, amount: allocFor(e, month), date, account: e.account || state.accounts[0], note: 'Πάγιο' }));
 }
 
+/* ---------- Πραγματικά μήνα (μαζική καταχώριση) ---------- */
+// Κάθε κατηγορία έχει το πολύ μία κίνηση «Σύνολο μήνα» (bulk:true) ανά μήνα.
+// Όσα πέρασες μία-μία μένουν· το «Σύνολο μήνα» συμπληρώνει τη διαφορά ώς το σύνολο που γράφεις.
+export function monthTotals(state, m) {
+  const env = {}, src = {};
+  for (const t of real(state)) {
+    if (ym(t.date) !== m) continue;
+    const bag = t.kind === 'expense' ? env : t.kind === 'income' ? src : null;
+    if (!bag) continue;
+    const key = t.kind === 'expense' ? t.env : t.source;
+    const o = (bag[key] = bag[key] || { total: 0, bulk: 0, detail: 0 });
+    o.total += t.amount;
+    if (t.bulk) o.bulk += t.amount; else o.detail += t.amount;
+  }
+  return { env, src };
+}
+
+/** Τελευταία μέρα του μήνα (ή σήμερα, αν είναι ο τρέχων μήνας). */
+export function monthEndDate(m, today = todayISO()) {
+  if (ym(today) === m) return today;
+  const [y, mo] = m.split('-').map(Number);
+  return `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * values: {env: {envId: cents}, src: {srcId: cents}} — τα σύνολα του μήνα όπως τα γράφει ο χρήστης.
+ * Πρώτα ελέγχει όλα τα ποσά· αν κάποιο είναι μικρότερο από όσα έχουν ήδη περαστεί μία-μία, δεν αλλάζει τίποτα.
+ */
+export function applyMonthActuals(state, m, values, date = monthEndDate(m)) {
+  const tots = monthTotals(state, m);
+  const jobs = [], errors = [];
+  for (const [bagName, kind] of [['env', 'expense'], ['src', 'income']]) {
+    for (const [id, value] of Object.entries(values[bagName] || {})) {
+      if (value == null) continue;
+      if (Number.isNaN(value) || value < 0) { errors.push({ bag: bagName, id, reason: 'invalid' }); continue; }
+      const cur = tots[bagName][id] || { total: 0, bulk: 0, detail: 0 };
+      if (value === cur.total) continue;
+      const bulk = value - cur.detail;
+      if (bulk < 0) { errors.push({ bag: bagName, id, reason: 'below-detail', detail: cur.detail }); continue; }
+      jobs.push({ kind, id, bulk });
+    }
+  }
+  if (errors.length) return { changed: 0, errors };
+  for (const j of jobs) {
+    const mine = (t) => t.bulk && t.kind === j.kind && ym(t.date) === m && (j.kind === 'expense' ? t.env === j.id : t.source === j.id);
+    state.tx = state.tx.filter((t) => !mine(t));
+    if (j.bulk > 0) {
+      state.tx.push({ id: uid(), created: Date.now(), kind: j.kind, amount: j.bulk, date, bulk: true, note: 'Σύνολο μήνα',
+        ...(j.kind === 'expense' ? { env: j.id } : { source: j.id }) });
+    }
+  }
+  return { changed: jobs.length, errors };
+}
+
 /** Μηνιαία ιστορία για γράφημα. */
 export function history(state, upto, n = 6) {
   const out = [];

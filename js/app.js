@@ -38,11 +38,11 @@ const groupsOf = (envs) => [...new Set(envs.map((e) => e.group))];
 /* ---------- Κεντρική απόδοση ---------- */
 function render() {
   const yearish = (ui.tab === 'year' || ui.tab === 'env') && !ui.page;
-  $('#month-label').textContent = ui.page ? M.monthLabel(ui.month).slice(-4) : yearish ? `Έτος ${ui.month.slice(0, 4)}` : M.monthLabel(ui.month, true);
+  $('#month-label').textContent = ui.page && ui.page.type === 'actuals' ? M.monthLabel(ui.page.m, true) : ui.page ? M.monthLabel(ui.month).slice(-4) : yearish ? `Έτος ${ui.month.slice(0, 4)}` : M.monthLabel(ui.month, true);
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
   const view = ui.page ? viewEnvPage : { year: viewYear, home: viewHome, tx: viewTx, env: viewEnv, more: viewMore }[ui.tab];
   $('#main').innerHTML = view();
-  $('#fab').hidden = ui.tab === 'more' || (ui.tab === 'env' && !ui.page);
+  $('#fab').hidden = ui.tab === 'more' || (ui.tab === 'env' && !ui.page) || (ui.page && ui.page.type === 'actuals');
   // Στο έτος: ο πίνακας ανοίγει «κυλισμένος» στον τρέχοντα μήνα
   const gw = $('.gw'), now = $('.gw th.now');
   if (gw && now) gw.scrollLeft = Math.max(0, now.offsetLeft - $('.gw th.stick').offsetWidth - 60);
@@ -77,6 +77,11 @@ function viewYear() {
     <div class="cb-top"><span>🔒 Κλειστοί μήνες ${year}</span><b id="close-val">${closeLabel(closedN)}</b></div>
     <input type="range" min="0" max="12" step="1" value="${closedN}" data-action="close-bar" aria-label="Κλειστοί μήνες">
     <small class="muted">Κλειστοί: μόνο τα πραγματικά. Ανοιχτοί: η αρχικοποίησή σου.</small>
+    ${(() => {
+      const next = closedN < 12 ? `${year}-${String(closedN + 1).padStart(2, '0')}` : null;
+      return next && next <= curr && next >= state.settings.startMonth
+        ? `<button class="btn primary wide" data-action="open-actuals" data-m="${next}">✎ Πέρασε τα πραγματικά ${M.monthLabel(next, true)}</button>` : '';
+    })()}
   </section>
   <section class="card grid-card">
     <div class="gw"><table class="g">${head}${body}
@@ -165,6 +170,7 @@ function laterChange(key, from) {
 
 function viewEnvPage() {
   if (ui.page.type === 'src') return viewSrcPage();
+  if (ui.page.type === 'actuals') return viewActuals();
   const env = envById(ui.page.id);
   if (!env) { ui.page = null; return viewYear(); }
   const curr = CURR(), year = ui.month.slice(0, 4);
@@ -300,6 +306,7 @@ function viewHome() {
   ${welcome}
   ${needBackup ? `<button class="banner warn" data-action="backup">💾 Δεν έχεις κρατήσει αντίγραφο τον τελευταίο μήνα. Πάτα για backup.</button>` : ''}
   <p class="state-chip ${s.closed ? 'closed' : 'open'}">${s.closed ? '🔒 Κλειστός μήνας: μόνο πραγματικά' : '✎ Ανοιχτός μήνας: τα αναμενόμενα βγαίνουν από την αρχικοποίηση'}</p>
+  ${ui.month <= curr && ui.month >= state.settings.startMonth ? `<button class="btn primary wide" data-action="open-actuals" data-m="${ui.month}">✎ Πέρασε τα πραγματικά ${M.monthLabel(ui.month, true)}</button>` : ''}
   <section class="card hero">
     <div class="hero-row">
       <div><span class="lbl">Έσοδα μήνα</span><b>${money(income)}</b>${!s.closed && !s.income && income ? '<em>αναμενόμενα</em>' : ''}</div>
@@ -385,6 +392,75 @@ function viewTx() {
         <b class="${cls}">${sign}${money(t.amount)}</b></button>`;
     }).join('')}
     </section>`).join('')}`;
+}
+
+/* ---------- Πραγματικά μήνα (μαζική καταχώριση) ---------- */
+function actSummary(inc, exp) {
+  const left = inc - exp;
+  return `<div><span>Έσοδα</span><b>${money(inc, true)}</b></div><div><span>Έξοδα${inc > 0 ? ` · ${Math.round((exp / inc) * 100)}%` : ''}</span><b>${money(exp, true)}</b></div><div><span>Αποταμίευση</span><b class="${left < 0 ? 'neg' : 'pos'}">${money(left, true)}</b></div>`;
+}
+
+function viewActuals() {
+  const m = ui.page.m, curr = CURR(), year = m.slice(0, 4);
+  const tots = M.monthTotals(state, m);
+  const envs = activeEnvs();
+  const closedN = M.closedCount(state, year), mi = Number(m.slice(5, 7));
+  const zero = { total: 0, bulk: 0, detail: 0 };
+  let incSum = 0, expSum = 0;
+  const row = (kind, id, name, expected, cur) => {
+    if (kind === 'inc') incSum += cur.total; else expSum += cur.total;
+    return `<div class="ir">
+      <div class="ir-top"><span class="ir-name plain">${esc(name)}</span><span class="ir-exp">αναμ. ${euro(expected)}</span>
+        <input name="${kind}_${id}" inputmode="decimal" value="${cur.total ? numIn(cur.total) : ''}" placeholder="${numIn(expected)}" class="ir-amt" data-action="act-amt" data-kind="${kind}" data-exp="${expected}" data-cur="${cur.total}" aria-label="${esc(name)}: πραγματικό ποσό μήνα"><span class="eur">€</span></div>
+      ${cur.detail ? `<small class="muted">Μέσα σε αυτό: ${money(cur.detail)} από κινήσεις που πέρασες μία-μία.</small>` : ''}
+      <p class="err" hidden></p>
+    </div>`;
+  };
+  const groupsHtml = groupsOf(envs).map((g) => `
+    <section class="card">
+      <header class="grp"><h2>${esc(g)}</h2></header>
+      ${envs.filter((e) => e.group === g).map((e) => row('env', e.id, e.name, M.expectedFor(e, m), tots.env[e.id] || zero)).join('')}
+    </section>`).join('');
+  const incomeHtml = state.sources.map((src) => row('inc', src.id, src.name, M.sourceExpected(src, m), tots.src[src.id] || zero)).join('');
+  return `
+  <button class="back" data-action="back">‹ Πίσω</button>
+  <section class="card">
+    <h2>Πραγματικά · ${M.monthLabel(m, true)}</h2>
+    <p class="muted small">Γράψε για κάθε κατηγορία <b>πόσα πλήρωσες συνολικά</b> τον μήνα. Στο γκρι φαίνεται η αρχικοποίηση. Κενό πεδίο = δεν αλλάζει. Όσα έχεις περάσει μία-μία μετράνε μέσα στο σύνολο.</p>
+    <div class="init-sum" id="act-sum">${actSummary(incSum, expSum)}</div>
+    <div class="row-btns"><button type="button" class="btn grow" data-action="fill-expected">Γέμισε τα κενά με τα αναμενόμενα</button></div>
+  </section>
+  <form data-form="actuals" data-m="${m}" class="init">
+    ${groupsHtml}
+    <section class="card inc-card">
+      <header class="grp"><h2>Έσοδα</h2></header>
+      ${incomeHtml}
+    </section>
+    ${closedN < mi ? `<label class="check close-check"><input type="checkbox" name="close" ${m < curr ? 'checked' : ''}> 🔒 Κλείσε ${closeLabel(mi)} ${year} μετά την αποθήκευση</label>` : `<p class="muted small">🔒 Ο μήνας είναι ήδη κλειστός· τα ποσά που γράφεις εδώ είναι τα πραγματικά του.</p>`}
+    <div class="row-btns"><button class="btn primary grow">Αποθήκευση πραγματικών</button></div>
+  </form>`;
+}
+
+function recalcActuals(form) {
+  let inc = 0, exp = 0;
+  form.querySelectorAll('input[data-action=act-amt]').forEach((i) => {
+    const v = i.value.trim() === '' ? Number(i.dataset.cur) : M.toCents(i.value);
+    if (Number.isNaN(v)) return;
+    if (i.dataset.kind === 'inc') inc += v; else exp += v;
+  });
+  $('#act-sum').innerHTML = actSummary(inc, exp);
+}
+
+function goActuals(delta) {
+  const go = () => {
+    const nm = M.monthAdd(ui.page.m, delta);
+    if (nm > CURR()) return toast('Τα πραγματικά περνιούνται για μήνες που έχουν έρθει');
+    if (nm < state.settings.startMonth) return toast('Η εφαρμογή ξεκινά από ' + M.monthLabel(state.settings.startMonth, true));
+    ui.page.m = nm; ui.month = nm; ui.dirty = false;
+    render(); window.scrollTo(0, 0);
+  };
+  if (ui.dirty) confirmSheet('Δεν αποθήκευσες τα ποσά αυτού του μήνα. Να αλλάξω μήνα χωρίς αποθήκευση;', 'Αλλαγή μήνα', go);
+  else go();
 }
 
 /* ---------- Αρχικοποίηση (καρτέλα Φάκελοι) ---------- */
@@ -670,6 +746,48 @@ async function onSubmit(ev) {
     return;
   }
 
+  if (type === 'actuals') {
+    const m = form.dataset.m, year = m.slice(0, 4), mi = Number(m.slice(5, 7));
+    const vals = { env: {}, src: {} };
+    let bad = null;
+    form.querySelectorAll('.ir .err').forEach((p) => (p.hidden = true));
+    form.querySelectorAll('input[data-action=act-amt]').forEach((i) => {
+      if (i.value.trim() === '') return;
+      const v = M.toCents(i.value);
+      if (Number.isNaN(v) || v < 0) { bad = bad || i; const er = i.closest('.ir').querySelector('.err'); er.textContent = 'Μη έγκυρο ποσό.'; er.hidden = false; return; }
+      const id = i.name.slice(i.name.indexOf('_') + 1);
+      vals[i.dataset.kind === 'inc' ? 'src' : 'env'][id] = v;
+    });
+    if (bad) { bad.focus(); return; }
+    const undo = snapshotAll();
+    const r = M.applyMonthActuals(state, m, vals, M.monthEndDate(m, M.todayISO()));
+    if (r.errors.length) {
+      for (const e of r.errors) {
+        const i = form.querySelector(`input[name="${e.bag === 'src' ? 'inc' : 'env'}_${e.id}"]`);
+        if (!i) continue;
+        const er = i.closest('.ir').querySelector('.err');
+        er.textContent = e.reason === 'below-detail' ? `Έχεις ήδη περάσει ${money(e.detail)} μία-μία: το σύνολο δεν μπορεί να είναι μικρότερο.` : 'Μη έγκυρο ποσό.';
+        er.hidden = false;
+      }
+      form.querySelector('.err:not([hidden])').closest('.ir').scrollIntoView({ block: 'center' });
+      return;
+    }
+    let closedMsg = '';
+    if (fd.get('close') === 'on') {
+      const n = Math.max(M.closedCount(state, year), mi);
+      state.settings.closed = { ...(state.settings.closed || {}), [year]: n };
+      closedMsg = ` · 🔒 ${closeLabel(n)}`;
+    }
+    if (!r.changed && !closedMsg) return toast('Δεν άλλαξε κάτι');
+    ui.undo = undo; ui.dirty = false;
+    const from = ui.page.from;
+    ui.page = null; ui.tab = from || 'home'; ui.month = m;
+    await commit();
+    window.scrollTo(0, 0);
+    toast(`Πραγματικά ${M.monthLabel(m)}: ${r.changed} ${r.changed === 1 ? 'αλλαγή' : 'αλλαγές'}${closedMsg}`, 'Αναίρεση');
+    return;
+  }
+
   if (type === 'init') {
     const year = form.dataset.year, y0 = initStart(year);
     const undo = snapshot();
@@ -738,18 +856,40 @@ async function onSubmit(ev) {
 /* ---------- Ενέργειες ---------- */
 async function onClick(ev) {
   const tabBtn = ev.target.closest('.tabbar button');
-  if (tabBtn) { ui.tab = tabBtn.dataset.tab; ui.page = null; ui.whatIf = {}; render(); window.scrollTo(0, 0); return; }
+  if (tabBtn) { ui.tab = tabBtn.dataset.tab; ui.page = null; ui.whatIf = {}; ui.dirty = false; render(); window.scrollTo(0, 0); return; }
   const el = ev.target.closest('[data-action]');
   if (!el) return;
   const a = el.dataset.action, id = el.dataset.id;
 
   switch (a) {
-    case 'prev': ui.month = M.monthAdd(ui.month, ui.tab === 'year' || ui.tab === 'env' || ui.page ? -12 : -1); render(); break;
-    case 'next': ui.month = M.monthAdd(ui.month, ui.tab === 'year' || ui.tab === 'env' || ui.page ? 12 : 1); render(); break;
+    case 'prev': if (ui.page && ui.page.type === 'actuals') { goActuals(-1); break; } ui.month = M.monthAdd(ui.month, ui.tab === 'year' || ui.tab === 'env' || ui.page ? -12 : -1); render(); break;
+    case 'next': if (ui.page && ui.page.type === 'actuals') { goActuals(1); break; } ui.month = M.monthAdd(ui.month, ui.tab === 'year' || ui.tab === 'env' || ui.page ? 12 : 1); render(); break;
     case 'today': ui.month = M.ym(M.todayISO()); render(); break;
     case 'open-month': ui.month = el.dataset.m; ui.tab = 'home'; ui.page = null; render(); window.scrollTo(0, 0); break;
     case 'open-env': case 'env-detail': ui.page = { type: 'env', id }; closeSheet(); render(); window.scrollTo(0, 0); break;
-    case 'back': ui.page = null; ui.whatIf = {}; render(); break;
+    case 'back': {
+      const leave = () => { const from = ui.page && ui.page.from; ui.page = null; ui.whatIf = {}; ui.dirty = false; if (from) ui.tab = from; render(); window.scrollTo(0, 0); };
+      if (ui.page && ui.page.type === 'actuals' && ui.dirty) confirmSheet('Δεν αποθήκευσες τα ποσά. Να φύγω χωρίς αποθήκευση;', 'Έξοδος', leave);
+      else leave();
+      break;
+    }
+    case 'open-actuals': {
+      const m = el.dataset.m || ui.month;
+      if (m > CURR()) { toast('Τα πραγματικά περνιούνται για μήνες που έχουν έρθει'); break; }
+      ui.page = { type: 'actuals', m, from: ui.tab }; ui.month = m; ui.dirty = false;
+      render(); window.scrollTo(0, 0);
+      break;
+    }
+    case 'fill-expected': {
+      const form = $('form[data-form=actuals]');
+      let n = 0;
+      form.querySelectorAll('input[data-action=act-amt]').forEach((i) => {
+        if (i.value.trim() === '' && Number(i.dataset.exp) > 0) { i.value = numIn(Number(i.dataset.exp)); n++; }
+      });
+      if (n) { ui.dirty = true; recalcActuals(form); }
+      toast(n ? `Συμπληρώθηκαν ${n} πεδία· άλλαξε όσα διαφέρουν` : 'Δεν υπάρχουν κενά πεδία με αναμενόμενο ποσό');
+      break;
+    }
     case 'open-cell': ui.returnTo = null; cellSheet(id, el.dataset.m); break;
     case 'cell-pay': {
       const m = el.dataset.m;
@@ -883,6 +1023,7 @@ function onInput(ev) {
     });
     $('#init-sum').innerHTML = initSummary(inc, alloc);
   }
+  if (el.dataset.action === 'act-amt') { ui.dirty = true; recalcActuals(el.closest('form')); }
   if (el.dataset.action === 'init-type') {
     const bill = el.closest('.ir').querySelector('.ir-bill');
     if (bill) bill.hidden = el.value !== 'save';
@@ -925,6 +1066,11 @@ function confirmSheet(msg, yes, fn) {
 }
 
 /** Αντίγραφο κατηγοριών/πηγών πριν από αλλαγή ποσών, για «Αναίρεση». */
+function snapshotAll() {
+  const snap = JSON.stringify({ tx: state.tx, closed: state.settings.closed || {} });
+  return () => { const o = JSON.parse(snap); state.tx = o.tx; state.settings.closed = o.closed; commit('Επαναφέρθηκε'); };
+}
+
 function snapshot() {
   const snap = JSON.stringify({ envelopes: state.envelopes, sources: state.sources });
   return () => { const o = JSON.parse(snap); state.envelopes = o.envelopes; state.sources = o.sources; commit('Επαναφέρθηκε'); };
@@ -1041,7 +1187,7 @@ document.addEventListener('touchend', (e) => {
 document.addEventListener('click', onClick);
 document.addEventListener('submit', onSubmit);
 document.addEventListener('change', onInput);
-document.addEventListener('input', (e) => { if (['quick', 'whatif', 'whatif-num', 'close-bar', 'init-amt'].includes(e.target.dataset.action)) onInput(e); });
+document.addEventListener('input', (e) => { if (['quick', 'whatif', 'whatif-num', 'close-bar', 'init-amt', 'act-amt'].includes(e.target.dataset.action)) onInput(e); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.sheet) closeSheet(); });
 
 init();

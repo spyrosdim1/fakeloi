@@ -309,3 +309,36 @@ test('τι θα γίνει αν: από περασμένο μήνα και γι�
   assert.equal(w.incomeRows[0].cells[5].value, 150000);
   assert.equal(w.totals[11].free - base.totals[11].free, 150000 * 7 - 2000 * 12);
 });
+
+test('πραγματικά μήνα: σύνολα ανά κατηγορία με μία κίνηση «Σύνολο μήνα»', () => {
+  const s = S();
+  const sm = env(s, 'Super Market'), fuel = env(s, 'Βενζίνη');
+  // μία κίνηση περασμένη μία-μία
+  s.tx.push({ id: 'd', kind: 'expense', env: fuel.id, amount: 4000, date: '2026-12-03' });
+  let r = M.applyMonthActuals(s, '2026-12', { env: { [sm.id]: 58000, [fuel.id]: 9500 }, src: { [s.sources[0].id]: 160000 } }, '2026-12-31');
+  assert.equal(r.changed, 3);
+  let t = M.monthTotals(s, '2026-12');
+  assert.equal(t.env[sm.id].total, 58000);
+  assert.equal(t.env[fuel.id].total, 9500);
+  assert.equal(t.env[fuel.id].detail, 4000); // η κίνηση που πέρασα μένει
+  assert.equal(t.env[fuel.id].bulk, 5500);
+  assert.equal(t.src[s.sources[0].id].total, 160000);
+  // διόρθωση: ξαναγράφω σύνολο → αντικαθίσταται, δεν προστίθεται
+  r = M.applyMonthActuals(s, '2026-12', { env: { [sm.id]: 61000 } }, '2026-12-31');
+  assert.equal(M.monthTotals(s, '2026-12').env[sm.id].total, 61000);
+  assert.equal(s.tx.filter((x) => x.bulk && x.env === sm.id).length, 1);
+  // ίδιο ποσό = καμία αλλαγή
+  assert.equal(M.applyMonthActuals(s, '2026-12', { env: { [sm.id]: 61000 } }).changed, 0);
+  // μικρότερο από όσα πέρασα μία-μία → σφάλμα, τίποτα δεν αλλάζει
+  const before = JSON.stringify(s.tx);
+  r = M.applyMonthActuals(s, '2026-12', { env: { [fuel.id]: 3000, [sm.id]: 1 } });
+  assert.equal(r.errors.length, 1);
+  assert.equal(r.errors[0].detail, 4000);
+  assert.equal(JSON.stringify(s.tx), before);
+  // 0 σβήνει το «Σύνολο μήνα»
+  M.applyMonthActuals(s, '2026-12', { env: { [sm.id]: 0 } });
+  assert.equal(M.monthTotals(s, '2026-12').env[sm.id], undefined);
+  // ημερομηνία
+  assert.equal(M.monthEndDate('2026-02', '2026-12-06'), '2026-02-28');
+  assert.equal(M.monthEndDate('2026-12', '2026-12-06'), '2026-12-06');
+});
