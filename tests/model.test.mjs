@@ -167,7 +167,10 @@ test('μπάρα κλεισίματος: κλειστοί μήνες μόνο π
   assert.equal(f()[0].spent, 0); // κλειστός χωρίς κινήσεις = 0
   assert.equal(f()[2].end, 3 * 10000 - 13000); // υπόλοιπο = διαφορά
   assert.equal(g.incomeRows[0].cells[0].value, 0); // κλειστός Ιαν: δεν πέρασε έσοδο
-  assert.equal(g.totals[2].saved, 160000 - 13000);
+  // στα Έξοδα του Έτους ο κουμπαράς μετράει ό,τι μπαίνει, και στους κλειστούς μήνες
+  const piggy = s.envelopes.filter((e) => M.forecastType(e) === 'save').reduce((a, e) => a + M.allocFor(e, '2026-03'), 0);
+  assert.ok(piggy > 0);
+  assert.equal(g.totals[2].saved, 160000 - 13000 - piggy);
   // ίδια νούμερα στη σύνοψη μήνα
   assert.equal(M.monthSummary(s, '2026-03', '2026-12').envs.find((x) => x.env.id === fuel.id).end, 17000);
   assert.equal(M.monthSummary(s, '2026-03', '2026-12').closed, true);
@@ -264,7 +267,9 @@ test('σύνολα ομάδων εξόδων = σύνολο εξόδων', () =>
   for (let i = 0; i < 12; i++) {
     assert.equal(g.groupTotals.reduce((a, gt) => a + gt.cells[i], 0), g.totals[i].spent);
   }
-  assert.equal(g.groupTotals.find((x) => x.name === 'Αυτοκίνητο').cells[0], 4500); // Ιαν: κλειστός → μόνο πραγματικά
+  // Ιαν κλειστός: «Κάθε μήνα» → μόνο πραγματικά· κουμπαράδες → ό,τι μπαίνει
+  const piggy = s.envelopes.filter((e) => e.group === 'Αυτοκίνητο' && M.forecastType(e) === 'save').reduce((a, e) => a + M.allocFor(e, '2027-01'), 0);
+  assert.equal(g.groupTotals.find((x) => x.name === 'Αυτοκίνητο').cells[0], 4500 + piggy);
 });
 
 test('τι θα γίνει αν: από συγκεκριμένο μήνα', () => {
@@ -391,4 +396,25 @@ test('πραγματικά έσοδα όλης της χρονιάς: όλα ή 
   assert.equal(inc('2026-03'), 160000);
   assert.equal(s.tx.find((t) => t.source === a.id && M.ym(t.date) === '2026-03').date, '2026-03-31');
   assert.equal(M.missingIncome(s, '2026').find((x) => x.src.id === a.id), undefined);
+});
+
+test('κουμπαράς στο Έτος: έξοδο = ό,τι μπαίνει, η πληρωμή βγαίνει από τα μαζεμένα', () => {
+  const s = S();
+  const a = env(s, 'Ασφάλεια'); // 50/μήνα, πληρωμή 270 Ιαν και Ιουλ
+  const g = M.yearGrid(s, '2027', '2027-02');
+  const c = g.rows.find((r) => r.env.id === a.id).cells;
+  assert.equal(c[0].cost, 5000); // Ιαν: μπαίνουν 50 (όχι η πληρωμή)
+  assert.equal(c[1].cost, 5000);
+  assert.equal(c[0].spent, 27000); // η πληρωμή βγαίνει από τα μαζεμένα και φαίνεται στο «Στον φάκελο»
+  assert.equal(c[6].end, c[5].end + 5000 - 27000);
+  // τα σύνολα του Έτους μετράνε το κόστος, ίδια με τη σύνοψη μήνα και το γράφημα
+  const tot = g.rows.reduce((x, r) => x + r.cells[1].cost, 0);
+  assert.equal(g.totals[1].spent, tot);
+  s.settings.closed = { 2027: 1 };
+  s.tx.push({ id: 'p', kind: 'expense', env: a.id, amount: 27000, date: '2027-01-15' });
+  const g2 = M.yearGrid(s, '2027', '2027-02');
+  const sm = M.monthSummary(s, '2027-01', '2027-02');
+  assert.equal(sm.cost, g2.totals[0].spent);
+  assert.equal(sm.spent, 27000); // σε μετρητά πλήρωσες 270
+  assert.equal(M.history(s, '2027-01', 1)[0].spent, sm.cost);
 });

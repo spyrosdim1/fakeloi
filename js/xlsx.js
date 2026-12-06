@@ -110,7 +110,7 @@ export function yearWorkbook(state, g) {
       rows.push([{ v: gr, s: 8 }]);
       for (const r of g.rows.filter((x) => x.env.group === gr)) {
         rows.push([r.env.name, ...r.cells.map((c) => ({ v: eur(c[key]), s: cellStyle(c, key) })),
-          key === 'spent' ? { v: eur(r.cells.reduce((a, c) => a + c.spent, 0)), s: 3 } : '']);
+          key === 'cost' ? { v: eur(r.cells.reduce((a, c) => a + c.cost, 0)), s: 3 } : '']);
       }
     }
     rows.push([]);
@@ -135,7 +135,7 @@ export function yearWorkbook(state, g) {
   const w = [24, ...g.months.map(() => 12), 13];
   return workbook([
     { name: `Στον φάκελο ${g.year}`, rows: grid('end'), widths: w, freeze: [1, 1] },
-    { name: `Έξοδα ${g.year}`, rows: grid('spent'), widths: w, freeze: [1, 1] },
+    { name: `Έξοδα ${g.year}`, rows: grid('cost'), widths: w, freeze: [1, 1] },
     { name: `Κινήσεις ${g.year}`, rows: txRows, widths: [12, 11, 12, 24, 18, 13, 30], freeze: [0, 1] },
   ]);
 }
