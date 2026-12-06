@@ -121,7 +121,7 @@ export function yearWorkbook(state, g) {
     for (const gt of g.groupTotals) rows.push(['   ' + gt.name, ...gt.cells.map((v, i) => ({ v: eur(v), s: g.totals[i].state === 'past' ? 2 : 4 })), { v: eur(gt.cells.reduce((a, v) => a + v, 0)), s: 3 }]);
     rows.push([{ v: 'Έξοδα % εσόδων', s: 1 }, ...g.totals.map((t) => (t.income > 0 ? `${Math.round((t.spent / t.income) * 100)}%` : '')), '']);
     rows.push(tot('Αποταμίευση', 'saved', true), tot('Σε φακέλους', 'envelopes'), tot('Για μοίρασμα', 'free'));
-    rows.push([], [{ v: '🔒 = κλειστός μήνας (πραγματικά) · πλάγια γκρι = ανοιχτός (αρχικοποίηση) · κίτρινο = πληρωμή κουμπαρά · κόκκινο = αρνητικό υπόλοιπο' }]);
+    rows.push([], [{ v: '🔒 = κλειστός μήνας (πραγματικά) · πλάγια γκρι = ανοιχτός (αρχικοποίηση) · κίτρινο = πληρωμή κουμπαρά · κόκκινο = λείπουν χρήματα από τον φάκελο' }]);
     return rows;
   };
   const kinds = { expense: 'Έξοδο', income: 'Έσοδο', move: 'Μεταφορά' };
@@ -134,7 +134,7 @@ export function yearWorkbook(state, g) {
   }
   const w = [24, ...g.months.map(() => 12), 13];
   return workbook([
-    { name: `Υπόλοιπα ${g.year}`, rows: grid('end'), widths: w, freeze: [1, 1] },
+    { name: `Στον φάκελο ${g.year}`, rows: grid('end'), widths: w, freeze: [1, 1] },
     { name: `Έξοδα ${g.year}`, rows: grid('spent'), widths: w, freeze: [1, 1] },
     { name: `Κινήσεις ${g.year}`, rows: txRows, widths: [12, 11, 12, 24, 18, 13, 30], freeze: [0, 1] },
   ]);

@@ -67,10 +67,10 @@ function viewYear() {
   return `
   <div class="seg mode">
     <label><input type="radio" name="mode" value="spent" data-action="mode" ${ui.mode === 'spent' ? 'checked' : ''}><span>Έξοδα</span></label>
-    <label><input type="radio" name="mode" value="end" data-action="mode" ${ui.mode === 'end' ? 'checked' : ''}><span>Υπόλοιπο</span></label>
+    <label><input type="radio" name="mode" value="end" data-action="mode" ${ui.mode === 'end' ? 'checked' : ''}><span>Στον φάκελο</span></label>
   </div>
   <section class="card">
-    <header class="grp"><h2>${ui.mode === 'end' ? 'Υπόλοιπο κατηγοριών' : 'Έσοδα και έξοδα'}</h2><span class="muted small">${ui.mode === 'end' ? '━ κλειστοί ┅ ανοιχτοί' : 'αχνό = ανοιχτός μήνας'}</span></header>
+    <header class="grp"><h2>${ui.mode === 'end' ? 'Στον φάκελο' : 'Έσοδα και έξοδα'}</h2><span class="muted small">${ui.mode === 'end' ? '━ κλειστοί ┅ ανοιχτοί' : 'αχνό = ανοιχτός μήνας'}</span></header>
     ${ui.mode === 'end' ? yearChart(g, curr) : yearBars(g)}
   </section>
   <section class="card closebar">
@@ -183,7 +183,7 @@ function viewEnvPage() {
   <button class="back" data-action="back">‹ Έτος</button>
   <section class="card">
     <h2>${esc(env.name)} <small>${esc(env.group)}</small></h2>
-    <div class="hero-row"><div><span class="lbl">Υπόλοιπο τώρα</span><b class="${now < 0 ? 'neg' : ''}">${money(now)}</b></div>
+    <div class="hero-row"><div><span class="lbl">Στον φάκελο τώρα</span><b class="${now < 0 ? 'neg' : ''}">${money(now)}</b></div>
       <div><span class="lbl">Ποσό/μήνα</span><b>${money(alloc, true)}</b></div></div>
     <p class="muted small">${M.forecastType(env) === 'save' ? `Κουμπαράς: μαζεύεις ${money(alloc, true)}/μήνα${env.bill ? ` και πληρώνεις ${money(env.bill.amount, true)} ${everyTxt(env.bill)}` : ''}.` : 'Κάθε μήνα: αναμενόμενο έξοδο = ποσό/μήνα.'}${avg != null ? ` Μέσος όρος κλειστών μηνών: ${money(avg, true)}.` : ''}
     ${bill ? `<br>📅 ${money(bill.amount, true)} τον ${M.monthLabel(bill.due)}: ${bill.ok ? '✓ φτάνουν όσα μαζεύεις' : `θα λείπουν ${money(bill.shortfall, true)}`}` : ''}</p>
@@ -226,11 +226,30 @@ function srcMonths(src, year, curr) {
 function envMonths(env, year, curr) {
   const row = M.yearGrid(state, year, curr, ui.whatIf).rows.find((r) => r.env.id === env.id);
   if (!row) return '';
-  return `<div class="em head"><span>Μήνας</span><span>+Ποσό</span><span>Έξοδα</span><span>Υπόλοιπο</span></div>` +
+  return `<div class="em head"><span>Μήνας</span><span>Μπαίνουν</span><span>Έξοδα</span><span>Στον φάκελο</span></div>` +
     row.cells.map((c) => `<button class="em ${c.state}${c.m === curr ? ' now' : ''}" data-action="open-cell" data-id="${env.id}" data-m="${c.m}">
       <span>${c.state === 'past' ? '🔒' : ''}${M.monthShort(c.m)}${c.payment ? ' 📅' : ''}</span><span>${euro(c.alloc)}</span><span>${euro(c.spent)}</span><b class="${c.end < 0 ? 'neg' : ''}">${euro(c.end)}</b></button>`).join('');
 }
 
+const MONTH_ACC = ['Ιανουάριο', 'Φεβρουάριο', 'Μάρτιο', 'Απρίλιο', 'Μάιο', 'Ιούνιο', 'Ιούλιο', 'Αύγουστο', 'Σεπτέμβριο', 'Οκτώβριο', 'Νοέμβριο', 'Δεκέμβριο'];
+const accOf = (m) => MONTH_ACC[Number(m.slice(5, 7)) - 1];
+
+/** Ο τρόπος πληρωμής που χρησιμοποιήθηκε τελευταία σε αυτή την κατηγορία. */
+function lastAccount(envId) {
+  const t = state.tx.filter((x) => x.kind === 'expense' && x.env === envId && x.account && !x.bulk)
+    .sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+  return (t && t.account) || envById(envId)?.account || state.accounts[0];
+}
+function lastAmount(envId) {
+  const t = state.tx.filter((x) => x.kind === 'expense' && x.env === envId && !x.bulk)
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0))[0];
+  return t ? t.amount : 0;
+}
+function refreshCell() {
+  if (ui.sheet && ui.sheet.type === 'cell' && !$('#sheet').hidden) cellSheet(ui.sheet.envId, ui.sheet.m);
+}
+
+/** Το κελί ως φάκελος: πόσα μένουν, τι μπήκε, τι πλήρωσες, και πεδίο για νέα πληρωμή. */
 function cellSheet(envId, m) {
   const env = envById(envId), curr = CURR();
   const row = M.yearGrid(state, m.slice(0, 4), curr).rows.find((r) => r.env.id === envId);
@@ -238,51 +257,108 @@ function cellSheet(envId, m) {
   const ci = Number(m.slice(5, 7)) - 1, c = row.cells[ci];
   const start = ci > 0 ? row.cells[ci - 1].end : M.balancesAt(state, M.monthAdd(m, -1), curr).env[envId] ?? 0;
   const closed = c.state === 'past', save = row.type === 'save';
-  const txs = state.tx.filter((t) => M.ym(t.date) === m && (t.env === envId || t.from === envId || t.to === envId)).sort((a, b) => a.date.localeCompare(b.date));
-  const num = (x) => (x / 100).toFixed(2).replace('.', ',');
-  const line = (t) => {
+  const future = !closed && m > curr, current = !closed && m === curr;
+  const avail = start + c.alloc + c.moves;
+  const nowLeft = avail - c.actual;
+
+  // Το μεγάλο νούμερο: η ερώτηση «πόσα έχει ο φάκελος;»
+  let label, big, note = '';
+  if (closed) {
+    label = 'Έμειναν στον φάκελο'; big = c.end;
+    note = `${c.end >= 0 ? `Τα ${money(c.end)} πάνε` : `Τα ${money(-c.end)} που λείπουν μεταφέρονται`} στον ${accOf(M.monthAdd(m, 1))}. Ο μήνας είναι κλειστός: μετράνε μόνο τα πραγματικά.`;
+  } else if (save) {
+    const due = c.expected > c.actual;
+    label = due ? 'Μένουν μετά την πληρωμή' : c.actual > 0 ? 'Μένουν στον φάκελο' : 'Στον φάκελο στο τέλος του μήνα';
+    big = c.end;
+    if (c.expected > 0 || c.actual > 0) note = c.end >= 0 ? '✓ Φτάνουν όσα μαζεύεις.' : `⚠ Λείπουν ${money(-c.end)}. Μάζευε περισσότερα ή μετέφερε από άλλον φάκελο.`;
+    const b = M.billStatus(state, env, m, curr);
+    if (b && b.due !== m) note += ` Επόμενη πληρωμή ${money(b.amount, true)} τον ${accOf(b.due)} ${b.due.slice(0, 4)}: ${b.ok ? 'φτάνουν' : `θα λείπουν ${money(b.shortfall, true)}`}.`;
+  } else if (future) {
+    label = 'Θα μείνουν στον φάκελο'; big = c.end;
+    note = 'Μελλοντικός μήνας: όλα είναι εκτίμηση.';
+  } else {
+    label = current ? 'Μένουν να ξοδέψεις' : 'Μένουν στον φάκελο'; big = nowLeft;
+    note = c.expected > 0 && c.actual > c.expected
+      ? `Ξεπέρασες όσα υπολόγιζες κατά ${money(c.actual - c.expected)}.`
+      : `Υπολογίζεις ${money(c.expected, true)}. Αν τα ξοδέψεις όλα, στο τέλος του μήνα μένουν ${money(c.end, true)}.`;
+    if (!current) note += ' Ο μήνας δεν έχει κλείσει: όταν περάσεις όλες τις πληρωμές, κλείσ\' τον από τη μπάρα στο Έτος.';
+  }
+
+  const lines = [[save ? `Μαζεμένα ώς τον ${accOf(M.monthAdd(m, -1))}` : `Από ${accOf(M.monthAdd(m, -1))}`, start],
+    [closed ? '+ Μπήκαν' : '+ Μπαίνουν τον μήνα', c.alloc]];
+  if (c.moves) lines.push(['± Μεταφορές', c.moves]);
+  if (closed) lines.push(['− Πλήρωσες', c.actual]);
+  else if (future) { if (c.expected) lines.push([save ? '− Πληρωμή (υπολογίζεις)' : '− Υπολογίζεις να ξοδέψεις', c.expected]); }
+  else {
+    lines.push([c.actual ? '− Πλήρωσες μέχρι τώρα' : '− Πλήρωσες', c.actual]);
+    if (save && c.expected > c.actual) lines.push(['− Πληρωμή που απομένει', c.expected - c.actual]);
+  }
+  const shownSpent = closed ? c.actual : save || future ? c.spent : c.actual;
+  const pct = avail > 0 ? Math.min(100, (shownSpent / avail) * 100) : shownSpent > 0 ? 100 : 0;
+
+  // Πληρωμές του μήνα
+  const txs = state.tx.filter((t) => M.ym(t.date) === m && (t.env === envId || t.from === envId || t.to === envId))
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
+  const dShort = (d) => new Date(d + 'T12:00').toLocaleDateString('el-GR', { day: 'numeric', month: 'short' });
+  const payRows = txs.map((t) => {
     const move = t.kind === 'move';
     const amt = move ? (t.to === envId ? '+' : '−') + money(t.amount) : '−' + money(t.amount);
-    return `<button class="tx" data-action="edit-tx" data-id="${t.id}"><span><b>${move ? `⇄ ${esc(envName(t.from))} → ${esc(envName(t.to))}` : esc(t.note || env.name)}</b><small>${new Date(t.date + 'T12:00').toLocaleDateString('el-GR', { day: 'numeric', month: 'short' })}${t.account ? ' · ' + esc(t.account) : ''}</small></span><b>${amt}</b></button>`;
-  };
+    const sub = move ? `⇄ ${esc(envName(t.from))} → ${esc(envName(t.to))}` : esc([t.account, t.bulk ? 'σύνολο μήνα' : t.note].filter(Boolean).join(' · '));
+    return `<div class="pay-row"><button class="pay-edit" data-action="edit-tx" data-id="${t.id}"><span><b>${dShort(t.date)}</b><small>${sub || '&nbsp;'}</small></span></button>
+      <b class="pay-amt">${amt}</b>${move ? '' : `<button class="x" data-action="cell-del" data-id="${t.id}" aria-label="Διαγραφή πληρωμής">✕</button>`}</div>`;
+  }).join('');
+
+  // Γρήγορα ποσά
+  const qk = [];
+  const remaining = c.expected - c.actual;
+  if (!closed && remaining > 0) qk.push([remaining, c.actual ? 'όσα υπολείπονται' : save ? 'η πληρωμή' : 'όσο υπολογίζεις']);
+  const la = lastAmount(envId);
+  if (la && la !== remaining) qk.push([la, 'ίδιο με την τελευταία']);
+  const acc = lastAccount(envId);
+  const num = (x) => (x / 100).toFixed(2).replace('.', ',');
   const override = env.expect && env.expect[m] != null;
+
   openSheet(`
-  <div class="form">
-    <h2>${esc(env.name)} · ${M.monthLabel(m, true)}</h2>
-    <p class="state-chip ${closed ? 'closed' : 'open'}">${closed ? '🔒 Κλειστός μήνας: μετράνε μόνο τα πραγματικά' : '✎ Ανοιχτός μήνας: μετράει η αρχικοποίηση, ή τα πραγματικά αν είναι περισσότερα'}</p>
-    <div class="calc">
-      <span>Από προηγ. μήνα</span><b>${money(start)}</b>
-      <span>+ ${save ? 'Μαζεύω' : 'Ποσό/μήνα'}</span><b>${money(c.alloc)}</b>
-      ${c.moves ? `<span>± Μεταφορές</span><b>${money(c.moves)}</b>` : ''}
-      <span>− Έξοδα ${closed || c.actual > c.expected ? '(πραγματικά)' : '(αναμενόμενα)'}</span><b>${money(c.spent)}</b>
-      <span>= Υπόλοιπο</span><b class="${c.end < 0 ? 'neg' : ''}">${money(c.end)}</b>
-    </div>
-    ${!closed && c.actual > 0 && c.actual < c.expected ? `<p class="muted small">Πληρωμένα μέχρι τώρα ${money(c.actual)} από ${money(c.expected)} αναμενόμενα.</p>` : ''}
-    ${txs.length ? `<small class="muted">Πληρωμές</small><div class="card list inset">${txs.map(line).join('')}</div>` : ''}
-    ${m <= curr || closed ? `<div class="row-btns"><button type="button" class="btn grow" data-action="cell-pay" data-id="${envId}" data-m="${m}">+ Πληρωμή</button></div>` : ''}
-  </div>
-  ${closed ? '' : save ? `
-  <form data-form="cell-expect" class="form alloc" data-id="${envId}" data-m="${m}">
-    <label>Αναμενόμενη πληρωμή ${M.monthLabel(m)} (€)<input name="amount" inputmode="decimal" value="${num(c.expected)}"></label>
-    ${override ? `<button type="button" class="link" data-action="expect-reset" data-id="${envId}" data-m="${m}">Επαναφορά στον κανόνα πληρωμών</button>` : ''}
-    <p class="err" hidden></p>
-    <div class="row-btns"><button class="btn grow">Αποθήκευση πληρωμής</button></div>
-  </form>` : `
-  <form data-form="cell-plan" class="form alloc" data-id="${envId}" data-m="${m}">
-    <label>Αναμενόμενο έξοδο = ποσό/μήνα (€)<input name="amount" inputmode="decimal" value="${num(c.expected)}"></label>
-    <div class="seg scope">
-      <label><input type="radio" name="scope" value="only" checked><span>Μόνο ${M.monthShort(m)}</span></label>
-      <label><input type="radio" name="scope" value="from"><span>Από ${M.monthShort(m)} και μετά</span></label>
-    </div>
-    <p class="err" hidden></p>
-    <div class="row-btns"><button class="btn grow">Αποθήκευση</button></div>
-  </form>`}
-  ${save || closed ? `
-  <form data-form="cell-alloc" class="form alloc" data-id="${envId}" data-m="${m}">
-    <label>${save ? 'Μαζεύω/μήνα' : 'Ποσό/μήνα'} από ${M.monthLabel(m)} και μετά (€)<input name="amount" inputmode="decimal" value="${num(M.allocFor(env, m))}"></label>
-    <p class="err" hidden></p>
-    <div class="row-btns"><button class="btn grow">Αλλαγή ποσού</button></div>
-  </form>` : ''}`);
+  <div class="form cellv">
+    <h2>${closed ? '🔒 ' : ''}${esc(env.name)} · ${M.monthLabel(m, true)}</h2>
+    <div class="env-big"><span class="lbl">${label}</span><b class="${big < 0 ? 'neg' : ''}">${money(big)}</b></div>
+    <div class="bar"><i style="width:${pct}%" class="${big < 0 ? 'over' : pct > 85 ? 'hi' : ''}"></i></div>
+    <div class="flow">${lines.map(([l, v]) => `<span>${l}</span><b>${money(v)}</b>`).join('')}</div>
+    ${note ? `<p class="cell-note">${note}</p>` : ''}
+    ${m <= curr ? `
+    <form data-form="cell-pay" class="pay-inline" data-id="${envId}" data-m="${m}">
+      <div class="row"><input name="amount" inputmode="decimal" enterkeyhint="done" placeholder="Ποσό €" autocomplete="off" aria-label="Ποσό πληρωμής"><button class="btn primary">Πρόσθεσε</button></div>
+      <p class="err" hidden></p>
+      <div class="chips">${state.accounts.map((a) => `<label class="chip"><input type="radio" name="account" value="${esc(a)}" ${a === acc ? 'checked' : ''}><span>${esc(a)}</span></label>`).join('')}</div>
+      ${qk.length ? `<div class="qk">${qk.map(([v, l]) => `<button type="button" data-action="qk" data-v="${v}">${money(v)} <small>(${l})</small></button>`).join('')}</div>` : ''}
+      <button type="button" class="link small" data-action="cell-pay-more" data-id="${envId}" data-m="${m}">${m === curr ? 'Σήμερα' : `${dShort(M.monthEndDate(m, M.todayISO()))}`} · αλλαγή ημερομηνίας ή σημείωση</button>
+    </form>` : '<p class="cell-note">Τις πληρωμές τις περνάς όταν έρθει ο μήνας. Για να αλλάξεις αυτό που υπολογίζεις, άνοιξε το «Άλλαξε το ποσό» πιο κάτω.</p>'}
+    ${payRows ? `<div class="pays"><small class="muted">Πληρωμές ${M.monthLabel(m)}</small>${payRows}</div>` : ''}
+    <details class="more-amt"><summary>Άλλαξε το ποσό του φακέλου (${money(c.alloc, true)}/μήνα${save && c.expected ? ` · πληρωμή ${money(c.expected, true)}` : ''})</summary>
+    ${closed ? '' : save ? `
+      <form data-form="cell-expect" class="form alloc" data-id="${envId}" data-m="${m}">
+        <label>Πληρωμή ${M.monthLabel(m)} που υπολογίζεις (€)<input name="amount" inputmode="decimal" value="${num(c.expected)}"></label>
+        ${override ? `<button type="button" class="link" data-action="expect-reset" data-id="${envId}" data-m="${m}">Επαναφορά στον κανόνα πληρωμών</button>` : ''}
+        <p class="err" hidden></p>
+        <div class="row-btns"><button class="btn grow">Αποθήκευση πληρωμής</button></div>
+      </form>` : `
+      <form data-form="cell-plan" class="form alloc" data-id="${envId}" data-m="${m}">
+        <label>Μπαίνουν στον φάκελο (€)<input name="amount" inputmode="decimal" value="${num(c.expected)}"></label>
+        <div class="seg scope">
+          <label><input type="radio" name="scope" value="only" checked><span>Μόνο ${M.monthShort(m)}</span></label>
+          <label><input type="radio" name="scope" value="from"><span>Από ${M.monthShort(m)} και μετά</span></label>
+        </div>
+        <p class="err" hidden></p>
+        <div class="row-btns"><button class="btn grow">Αποθήκευση</button></div>
+      </form>`}
+    ${save || closed ? `
+      <form data-form="cell-alloc" class="form alloc" data-id="${envId}" data-m="${m}">
+        <label>${save ? 'Μαζεύω/μήνα' : 'Μπαίνουν στον φάκελο'} από ${M.monthLabel(m)} και μετά (€)<input name="amount" inputmode="decimal" value="${num(M.allocFor(env, m))}"></label>
+        <p class="err" hidden></p>
+        <div class="row-btns"><button class="btn grow">Αλλαγή ποσού</button></div>
+      </form>` : ''}
+    </details>
+  </div>`);
   ui.sheet = { type: 'cell', envId, m };
 }
 
@@ -320,7 +396,7 @@ function viewHome() {
   </section>
 
   ${drafts.length ? `<button class="banner" data-action="autopay">⚡ ${drafts.length} πάγια του μήνα δεν έχουν περαστεί (${money(drafts.reduce((a, d) => a + d.amount, 0))}). Πάτα για καταχώριση.</button>` : ''}
-  ${s.negatives.length ? `<div class="banner bad">🔴 Αρνητικό υπόλοιπο: ${s.negatives.map((x) => `${esc(x.env.name)} ${money(x.end, true)}`).join(', ')}.</div>` : ''}
+  ${s.negatives.length ? `<div class="banner bad">🔴 Λείπουν χρήματα από φακέλους: ${s.negatives.map((x) => `${esc(x.env.name)} ${money(x.end, true)}`).join(', ')}.</div>` : ''}
   ${lateBills.map(({ e, b }) => `<div class="banner warn">⏰ ${esc(e.name)}: ${money(b.amount, true)} τον ${M.monthLabel(b.due)}. Θα λείπουν ${money(b.shortfall, true)}.${b.suggested ? ` Βάλε ${money(b.suggested, true)}/μήνα.` : ''}</div>`).join('')}
 
   ${s.groups.map((g) => `
@@ -344,7 +420,7 @@ function envRow(x, base) {
     <div class="env-top"><span>${esc(x.env.name)}${x.env.autopay ? ' <i title="πάγιο">⚡</i>' : ''}${save ? ' <i title="κουμπαράς">📅</i>' : ''}</span>
       <b>${money(x.spent)}${base > 0 && x.spent > 0 ? `<small class="pc">${Math.round((x.spent / base) * 100)}% εσόδων</small>` : ''}</b></div>
     <div class="bar"><i style="width:${pct}%" class="${x.expected > 0 && x.spent > x.expected ? 'over' : pct > 85 ? 'hi' : ''}"></i></div>
-    <div class="env-sub">${save ? `μαζεύεις +${money(x.alloc, true)}/μήνα${x.expected ? ` · πληρωμή ${money(x.expected, true)}` : ''}` : `από ${money(x.expected, true)} αναμενόμενα`} · υπόλοιπο <b class="${x.end < 0 ? 'neg' : ''}">${money(x.end, true)}</b>${b && b.due !== ui.month ? ` · ${b.ok ? '✓' : '⚠'} ${money(b.amount, true)} ${M.monthShort(b.due)}` : ''}</div>
+    <div class="env-sub">${save ? `μαζεύεις +${money(x.alloc, true)}/μήνα${x.expected ? ` · πληρωμή ${money(x.expected, true)}` : ''}` : `από ${money(x.expected, true)} αναμενόμενα`} · στον φάκελο <b class="${x.end < 0 ? 'neg' : ''}">${money(x.end, true)}</b>${b && b.due !== ui.month ? ` · ${b.ok ? '✓' : '⚠'} ${money(b.amount, true)} ${M.monthShort(b.due)}` : ''}</div>
   </button>`;
 }
 
@@ -620,12 +696,12 @@ function envSheet(e) {
   openSheet(`
   <form data-form="env" class="form" data-id="${e.id || ''}">
     <h2>${isNew ? 'Νέος φάκελος' : esc(e.name)}</h2>
-    ${isNew ? '' : `<p class="muted">Υπόλοιπο ${M.monthLabel(ui.month)}: <b class="${bal < 0 ? 'neg' : ''}">${money(bal)}</b> · <button type="button" class="link" data-action="filter-env" data-id="${e.id}">δες κινήσεις</button></p>`}
+    ${isNew ? '' : `<p class="muted">Στον φάκελο ${M.monthLabel(ui.month)}: <b class="${bal < 0 ? 'neg' : ''}">${money(bal)}</b> · <button type="button" class="link" data-action="filter-env" data-id="${e.id}">δες κινήσεις</button></p>`}
     <label>Όνομα<input name="name" value="${esc(e.name)}" required ${isNew ? 'autofocus' : ''}></label>
     <label>Ομάδα<input name="group" list="groups" value="${esc(e.group)}" required><datalist id="groups">${groupsOf(state.envelopes).map((g) => `<option value="${esc(g)}">`).join('')}</datalist></label>
     <div class="two">
       <label>Ποσό/μήνα (€)<input name="monthly" inputmode="decimal" value="${num(amt)}"></label>
-      <label>Αρχικό υπόλοιπο (€)<input name="opening" inputmode="decimal" value="${num(e.opening || 0)}"></label>
+      <label>Ήδη στον φάκελο στην αρχή (€)<input name="opening" inputmode="decimal" value="${num(e.opening || 0)}"></label>
     </div>
     ${isNew ? '' : `<small class="muted">Αλλαγή στο ποσό ισχύει από ${M.monthLabel(ui.month)} και μετά. Οι προηγούμενοι μήνες μένουν όπως ήταν.</small>`}
     <label>Λέξεις-κλειδιά για γρήγορη καταχώριση<input name="keywords" value="${esc(e.keywords || '')}" placeholder="π.χ. δεη, ρευμα"></label>
@@ -717,6 +793,20 @@ async function onSubmit(ev) {
     Object.assign(e, { name, group, opening, keywords: fd.get('keywords'), autopay: fd.get('autopay') === 'on', bill, forecast: fd.get('forecast') || null });
     closeSheet();
     return commit('Ο φάκελος αποθηκεύτηκε');
+  }
+
+  if (type === 'cell-pay') {
+    const amount = M.toCents(fd.get('amount') || '');
+    if (!(amount > 0)) return showErr(form, 'Γράψε ποσό, π.χ. 45,80');
+    const envId = form.dataset.id, m = form.dataset.m;
+    const t = { id: M.uid(), created: Date.now(), kind: 'expense', env: envId, amount,
+      date: m === CURR() ? M.todayISO() : M.monthEndDate(m, M.todayISO()), account: fd.get('account') || null, note: '' };
+    state.tx.push(t);
+    ui.undo = () => { state.tx = state.tx.filter((x) => x.id !== t.id); commit('Αναιρέθηκε').then(refreshCell); };
+    await commit();
+    cellSheet(envId, m);
+    toast(`Προστέθηκαν ${money(amount)}`, 'Αναίρεση');
+    return;
   }
 
   if (type === 'cell-alloc' || type === 'cell-plan' || type === 'cell-expect') {
@@ -891,10 +981,28 @@ async function onClick(ev) {
       break;
     }
     case 'open-cell': ui.returnTo = null; cellSheet(id, el.dataset.m); break;
-    case 'cell-pay': {
-      const m = el.dataset.m;
+    case 'cell-pay-more': {
+      const m = el.dataset.m, f = el.closest('form');
+      const typed = f ? M.toCents(f.querySelector('input[name=amount]').value || '') : NaN;
+      const acc = f ? (f.querySelector('input[name=account]:checked') || {}).value : null;
       ui.returnTo = { id, m };
-      txSheet({ kind: 'expense', env: id, date: m === CURR() ? M.todayISO() : `${m}-15` });
+      txSheet({ kind: 'expense', env: id, amount: typed > 0 ? typed : 0, account: acc || lastAccount(id), date: m === CURR() ? M.todayISO() : M.monthEndDate(m, M.todayISO()) });
+      break;
+    }
+    case 'qk': {
+      const f = el.closest('form');
+      f.querySelector('input[name=amount]').value = numIn(Number(el.dataset.v));
+      const er = f.querySelector('.err'); if (er) er.hidden = true;
+      break;
+    }
+    case 'cell-del': {
+      const i = state.tx.findIndex((x) => x.id === id);
+      if (i < 0) break;
+      const [removed] = state.tx.splice(i, 1);
+      ui.undo = () => { state.tx.splice(i, 0, removed); commit('Επαναφέρθηκε').then(refreshCell); };
+      await commit();
+      refreshCell();
+      toast(`Διαγράφηκε ${money(removed.amount)}`, 'Αναίρεση');
       break;
     }
     case 'expect-reset': {
@@ -937,7 +1045,10 @@ async function onClick(ev) {
     case 'close': ui.returnTo = null; closeSheet(); break;
     case 'add': txSheet({ kind: 'expense' }); break;
     case 'move': txSheet({ kind: 'move' }); break;
-    case 'edit-tx': txSheet(state.tx.find((t) => t.id === id)); break;
+    case 'edit-tx':
+      if (ui.sheet && ui.sheet.type === 'cell') ui.returnTo = { id: ui.sheet.envId, m: ui.sheet.m };
+      txSheet(state.tx.find((t) => t.id === id));
+      break;
     case 'edit-env': envSheet(envById(id)); break;
     case 'new-env': envSheet(null); break;
     case 'new-src': srcSheet(null); break;

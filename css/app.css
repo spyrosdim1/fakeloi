@@ -282,3 +282,36 @@ table.g th .lock { font-size: .6rem; margin-right: 1px; }
 .close-check { background: var(--card); padding: 12px 14px; border-radius: var(--r); margin: 0 0 12px; font-size: .92rem; }
 .close-check { display: flex; align-items: center; gap: 10px; color: var(--text); }
 .close-check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent); flex: none; }
+
+/* ---------- Κελί ως φάκελος ---------- */
+.cellv h2 { margin: 0; }
+.env-big .lbl { display: block; }
+.env-big b { font-size: 2rem; letter-spacing: -.02em; }
+.cellv .bar { margin-top: 0; }
+.flow { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; background: var(--bg); padding: 10px 12px; border-radius: 12px; font-variant-numeric: tabular-nums; font-size: .92rem; }
+.flow span { color: var(--muted); }
+.cell-note { font-size: .85rem; color: var(--muted); margin: 0; }
+.pay-inline { background: var(--bg); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.pay-inline .row { display: flex; gap: 8px; }
+.pay-inline input[name=amount] { flex: 1; font-size: 1.35rem; font-weight: 700; text-align: right; background: var(--card); }
+.pay-inline .btn { white-space: nowrap; }
+.pay-inline .chips .chip { display: inline-flex; color: var(--text); font-size: .9rem; }
+.pay-inline .chip span { background: var(--card); }
+.pay-inline .err { margin: 0; }
+.qk { display: flex; flex-wrap: wrap; gap: 6px; }
+.qk button { font-size: .85rem; padding: 6px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); }
+.qk small { color: var(--muted); }
+.pay-inline .link.small { align-self: flex-start; font-size: .8rem; font-weight: 500; color: var(--muted); text-decoration: underline; }
+.pays { display: flex; flex-direction: column; }
+.pay-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding: 4px 0; }
+.pays small.muted + .pay-row { border-top: 0; }
+.pay-edit { flex: 1; text-align: left; padding: 6px 0; }
+.pay-edit small { display: block; color: var(--muted); font-size: .78rem; }
+.pay-amt { font-variant-numeric: tabular-nums; }
+.pay-row .x { color: var(--muted); padding: 8px 10px; font-size: 1rem; }
+details.more-amt { border-top: 1px dashed var(--line); padding-top: 10px; }
+details.more-amt summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: .9rem; list-style: none; }
+details.more-amt summary::-webkit-details-marker { display: none; }
+details.more-amt summary::after { content: ' ▾'; }
+details.more-amt[open] summary::after { content: ' ▴'; }
+details.more-amt .form.alloc { border-top: 0; margin-top: 8px; padding-top: 0; }
