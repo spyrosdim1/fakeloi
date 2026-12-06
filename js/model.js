@@ -68,6 +68,13 @@ export function setSourceExpected(state, src, month, amount) {
   src.expected = sourceExpected(src, '9999-12');
   return src;
 }
+/** Αλλαγή αναμενόμενου εσόδου ΜΟΝΟ για έναν μήνα. */
+export function setSourceOnly(state, src, month, amount) {
+  if (!src.plan || !src.plan.length) src.plan = [{ from: state.settings.startMonth, amount: src.expected || 0 }];
+  setPlanOnly(src, month, amount);
+  src.expected = sourceExpected(src, '9999-12');
+  return src;
+}
 export const expectedIncomeFor = (state, month) => state.sources.reduce((a, s) => a + sourceExpected(s, month), 0);
 
 /* ---------- Φάκελοι ---------- */
@@ -224,14 +231,6 @@ export function billStatus(state, env, month, curr = ym(todayISO())) {
   return null;
 }
 
-/** Πάγια: δημιουργεί τις κινήσεις του μήνα για φακέλους με autopay, αν δεν υπάρχουν ήδη. */
-export function autopayDrafts(state, month, date) {
-  return state.envelopes
-    .filter((e) => e.autopay && allocFor(e, month) > 0)
-    .filter((e) => !real(state).some((t) => t.kind === 'expense' && t.env === e.id && ym(t.date) === month))
-    .map((e) => ({ kind: 'expense', env: e.id, amount: allocFor(e, month), date, account: e.account || state.accounts[0], note: 'Πάγιο' }));
-}
-
 /* ---------- Πραγματικά μήνα (μαζική καταχώριση) ---------- */
 // Κάθε κατηγορία έχει το πολύ μία κίνηση «Σύνολο μήνα» (bulk:true) ανά μήνα.
 // Όσα πέρασες μία-μία μένουν· το «Σύνολο μήνα» συμπληρώνει τη διαφορά ώς το σύνολο που γράφεις.
@@ -352,7 +351,7 @@ export function parseQuick(text, state) {
 
 /* ---------- Εξαγωγή ---------- */
 export function toCSV(state) {
-  const envName = (id) => (id === FREE ? 'Ελεύθερα' : state.envelopes.find((e) => e.id === id)?.name || '');
+  const envName = (id) => (id === FREE ? 'Αδιάθετα' : state.envelopes.find((e) => e.id === id)?.name || '');
   const srcName = (id) => state.sources.find((s) => s.id === id)?.name || '';
   const kinds = { expense: 'Έξοδο', income: 'Έσοδο', move: 'Μεταφορά' };
   const rows = [['Ημερομηνία', 'Είδος', 'Ποσό', 'Φάκελος/Πηγή', 'Προς', 'Λογαριασμός', 'Σημείωση']];

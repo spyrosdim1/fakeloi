@@ -102,7 +102,7 @@ export function workbook(sheets) {
 /* ---------- Το βιβλίο του έτους ---------- */
 export function yearWorkbook(state, g) {
   const eur = (c) => c / 100;
-  const head = [{ v: 'Κατηγορία', s: 7 }, ...g.months.map((m) => ({ v: (m <= `${g.year}-${String((state.settings.closed || {})[g.year] || 0).padStart(2, '0')}` ? '🔒 ' : '') + M.monthLabel(m), s: 7 })), { v: 'Σύνολο', s: 7 }];
+  const head = [{ v: 'Φάκελος', s: 7 }, ...g.months.map((m) => ({ v: (m <= `${g.year}-${String((state.settings.closed || {})[g.year] || 0).padStart(2, '0')}` ? '🔒 ' : '') + M.monthLabel(m), s: 7 })), { v: 'Σύνολο', s: 7 }];
   const cellStyle = (c, key) => (key === 'end' && c.end < 0 ? 5 : c.payment ? 6 : c.state === 'past' ? 2 : 4);
   const grid = (key) => {
     const rows = [head];
@@ -117,16 +117,16 @@ export function yearWorkbook(state, g) {
     const tot = (label, k, sumUp) => [{ v: label, s: 1 }, ...g.totals.map((t) => ({ v: eur(t[k]), s: t.state === 'past' ? 3 : 4 })), sumUp ? { v: eur(g.totals.reduce((a, t) => a + t[k], 0)), s: 3 } : ''];
     rows.push(tot('Έσοδα', 'income', true));
     for (const r of g.incomeRows) rows.push(['   ' + r.src.name, ...r.cells.map((c) => ({ v: eur(c.value), s: c.state === 'past' ? 2 : 4 })), { v: eur(r.cells.reduce((a, c) => a + c.value, 0)), s: 3 }]);
-    rows.push(tot('Έξοδα', 'spent', true));
+    rows.push(tot('Έξοδα (ανά κατηγορία)', 'spent', true));
     for (const gt of g.groupTotals) rows.push(['   ' + gt.name, ...gt.cells.map((v, i) => ({ v: eur(v), s: g.totals[i].state === 'past' ? 2 : 4 })), { v: eur(gt.cells.reduce((a, v) => a + v, 0)), s: 3 }]);
     rows.push([{ v: 'Έξοδα % εσόδων', s: 1 }, ...g.totals.map((t) => (t.income > 0 ? `${Math.round((t.spent / t.income) * 100)}%` : '')), '']);
-    rows.push(tot('Αποταμίευση', 'saved', true), tot('Σε φακέλους', 'envelopes'), tot('Για μοίρασμα', 'free'));
+    rows.push(tot('Αποταμίευση', 'saved', true), tot('Σε φακέλους', 'envelopes'), tot('Αδιάθετα', 'free'));
     rows.push([], [{ v: '🔒 = κλειστός μήνας (πραγματικά) · πλάγια γκρι = ανοιχτός (αρχικοποίηση) · κίτρινο = πληρωμή κουμπαρά · κόκκινο = λείπουν χρήματα από τον φάκελο' }]);
     return rows;
   };
   const kinds = { expense: 'Έξοδο', income: 'Έσοδο', move: 'Μεταφορά' };
-  const name = (id) => (id === M.FREE ? 'Ελεύθερα' : state.envelopes.find((e) => e.id === id)?.name || '');
-  const txRows = [['Ημερομηνία', 'Είδος', 'Ποσό', 'Κατηγορία / Πηγή', 'Προς', 'Λογαριασμός', 'Σημείωση'].map((v) => ({ v, s: 7 }))];
+  const name = (id) => (id === M.FREE ? 'Αδιάθετα' : state.envelopes.find((e) => e.id === id)?.name || '');
+  const txRows = [['Ημερομηνία', 'Είδος', 'Ποσό', 'Φάκελος / Πηγή', 'Προς', 'Λογαριασμός', 'Σημείωση'].map((v) => ({ v, s: 7 }))];
   for (const t of state.tx.filter((t) => t.date.startsWith(g.year)).sort((a, b) => a.date.localeCompare(b.date))) {
     txRows.push([t.date, kinds[t.kind], { v: eur(t.amount), s: 2 },
       t.kind === 'income' ? state.sources.find((s) => s.id === t.source)?.name || '' : t.kind === 'move' ? name(t.from) : name(t.env),

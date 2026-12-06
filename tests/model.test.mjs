@@ -11,7 +11,7 @@ const S = () => {
   const s = seedState('2026-12');
   for (const e of s.envelopes) e.plan[0].amount = AMOUNTS[e.name] * 100;
   const extra = (name, amount) => ({ id: name, group: 'Υποχρεώσεις', name, opening: 0, plan: [{ from: '2026-12', amount }],
-    keywords: '', autopay: true, bill: null, account: 'Τράπεζα', archivedFrom: null, order: 99 });
+    keywords: '', bill: null, account: 'Τράπεζα', archivedFrom: null, order: 99 });
   s.envelopes.push(extra('Δάνειο', 18000), extra('Δίδακτρα', 23500));
   s.envelopes.find((e) => e.name === 'Ασφάλεια').bill = { month: 1, every: 6, amount: 27000 };
   return s;
@@ -92,15 +92,6 @@ test('περιοδική πληρωμή: εξαμηνιαία ασφάλεια',
   assert.equal(M.billStatus(s, a, '2027-01').due, '2027-07');
 });
 
-test('πάγια: μόνο όσα δεν έχουν περαστεί', () => {
-  const s = S();
-  let d = M.autopayDrafts(s, '2026-12', '2026-12-01');
-  assert.deepEqual(d.map((x) => x.amount).sort(), [18000, 23500]);
-  s.tx.push({ id: 'x', ...d[0] });
-  d = M.autopayDrafts(s, '2026-12', '2026-12-01');
-  assert.equal(d.length, 1);
-});
-
 test('γρήγορη καταχώριση από κείμενο', () => {
   const s = S();
   let r = M.parseQuick('Βενζίνη 40,5 κάρτα', s);
@@ -123,8 +114,8 @@ test('γρήγορη καταχώριση από κείμενο', () => {
   r = M.parseQuick('σούπερ 1.234,50', s);
   assert.equal(r.amount, 123450);
   // όνομα πηγής εσόδου → έσοδο
-  s.sources[1].name = 'Edesma';
-  r = M.parseQuick('edesma 800', s);
+  s.sources[1].name = 'Ενοίκιο';
+  r = M.parseQuick('ενοίκιο 800', s);
   assert.equal(r.kind, 'income');
   assert.equal(r.source, s.sources[1].id);
 });
@@ -341,4 +332,14 @@ test('πραγματικά μήνα: σύνολα ανά κατηγορία με
   // ημερομηνία
   assert.equal(M.monthEndDate('2026-02', '2026-12-06'), '2026-02-28');
   assert.equal(M.monthEndDate('2026-12', '2026-12-06'), '2026-12-06');
+});
+
+test('έσοδα: αλλαγή μόνο για έναν μήνα', () => {
+  const s = S();
+  const src = s.sources[0];
+  src.expected = 160000;
+  M.setSourceOnly(s, src, '2027-03', 120000);
+  assert.equal(M.sourceExpected(src, '2027-02'), 160000);
+  assert.equal(M.sourceExpected(src, '2027-03'), 120000);
+  assert.equal(M.sourceExpected(src, '2027-04'), 160000);
 });
