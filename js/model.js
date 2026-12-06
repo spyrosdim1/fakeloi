@@ -110,7 +110,12 @@ export function setPlanOnly(env, month, amount) {
 /** Μετατροπή παλιών δεδομένων στη νέα μορφή (μπάρα κλεισίματος, αναμενόμενες πληρωμές). */
 export function migrate(state) {
   state.settings.closed = state.settings.closed || {};
-  for (const e of state.envelopes) e.expect = e.expect || {};
+  for (const e of state.envelopes) {
+    e.expect = e.expect || {};
+    // μία πληρωμή «κάθε Χ μήνες» → λίστα μηνών, για να μπορείς να προσθέσεις κι άλλους
+    if (!Array.isArray(e.bills)) e.bills = billsOf(e);
+    delete e.bill;
+  }
   // οι παλιές «προγραμματισμένες πληρωμές» γίνονται αναμενόμενες πληρωμές του μήνα τους
   for (const t of state.tx.filter((x) => x.planned && x.kind === 'expense')) {
     const env = state.envelopes.find((e) => e.id === t.env);
@@ -375,12 +380,26 @@ export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().to
 // Δύο είδη κατηγορίας:
 //  'avg'  = «Κάθε μήνα» (super market, βενζίνη): χαλάω όσα βάζω → αναμενόμενο έξοδο = ποσό/μήνα
 //  'save' = «Κουμπαράς» (ασφάλεια, σέρβις): μαζεύω κάθε μήνα και πληρώνω σε συγκεκριμένους μήνες
-export const forecastType = (env) => env.forecast || (env.bill ? 'save' : 'avg');
+export const forecastType = (env) => env.forecast || (billsOf(env).length ? 'save' : 'avg');
 
+/**
+ * Πληρωμές κουμπαρά: όποιοι μήνες του χρόνου, ο καθένας με το δικό του ποσό, π.χ.
+ * [{month: 3, amount: 27000}, {month: 9, amount: 30000}]. Επαναλαμβάνονται κάθε χρόνο.
+ * Δέχεται και την παλιά μορφή {amount, month, every} (μία πληρωμή κάθε 12/6/3/1 μήνες).
+ */
+export function billsOf(env) {
+  if (Array.isArray(env.bills)) return env.bills;
+  const b = env.bill;
+  if (!b || !(b.amount > 0) || !b.month) return [];
+  const every = [1, 3, 6, 12].includes(b.every) ? b.every : 12;
+  return Array.from({ length: 12 / every }, (_, k) => ({ month: ((b.month - 1 + k * every) % 12) + 1, amount: b.amount }))
+    .sort((x, y) => x.month - y.month);
+}
+
+/** Τι πληρώνει ο κουμπαράς τον μήνα `month` ('YYYY-MM'): 0 αν δεν έχει πληρωμή. */
 export function billDue(env, month) {
-  if (!env.bill || !env.bill.amount || !env.bill.month) return false;
-  const every = env.bill.every || 12;
-  return ((Number(month.slice(5, 7)) - env.bill.month) % every + every) % every === 0;
+  const mm = Number(month.slice(5, 7));
+  return billsOf(env).reduce((a, b) => a + (b.month === mm ? b.amount : 0), 0);
 }
 
 /** Κλειστός μήνας: η μπάρα 1–12 κάθε χρονιάς. Οι κλειστοί μήνες μετράνε μόνο τα πραγματικά. */
@@ -392,7 +411,7 @@ export function expectedFor(env, m, alloc = allocFor(env, m)) {
   const ex = env.expect && env.expect[m];
   if (ex != null) return ex;
   if (forecastType(env) === 'avg') return alloc;
-  return billDue(env, m) ? env.bill.amount : 0;
+  return billDue(env, m);
 }
 
 /** Μέσος όρος πραγματικών εξόδων στους 3 τελευταίους κλειστούς μήνες (για πληροφορία). */

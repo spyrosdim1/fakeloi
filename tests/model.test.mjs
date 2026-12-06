@@ -343,3 +343,29 @@ test('έσοδα: αλλαγή μόνο για έναν μήνα', () => {
   assert.equal(M.sourceExpected(src, '2027-03'), 120000);
   assert.equal(M.sourceExpected(src, '2027-04'), 160000);
 });
+
+test('κουμπαράς: πληρωμές σε όποιους μήνες, η καθεμία με το ποσό της', () => {
+  const s = S();
+  const a = env(s, 'Ασφάλεια');
+  // η παλιά μορφή «κάθε 6 μήνες από Ιαν» διαβάζεται ως δύο μήνες
+  assert.deepEqual(M.billsOf(a), [{ month: 1, amount: 27000 }, { month: 7, amount: 27000 }]);
+  assert.deepEqual(M.billsOf({ bill: { amount: 100, month: 2, every: 3 } }).map((b) => b.month), [2, 5, 8, 11]);
+  // νέα μορφή: Μαρ 270 και Σεπ 300
+  a.bills = [{ month: 3, amount: 27000 }, { month: 9, amount: 30000 }];
+  assert.equal(M.expectedFor(a, '2027-03'), 27000);
+  assert.equal(M.expectedFor(a, '2027-09'), 30000);
+  assert.equal(M.expectedFor(a, '2027-07'), 0);
+  assert.equal(M.billStatus(s, a, '2027-04').due, '2027-09');
+  assert.equal(M.billStatus(s, a, '2027-04').amount, 30000);
+});
+
+test('μετατροπή παλιών δεδομένων: μία πληρωμή → λίστα μηνών', () => {
+  const s = S();
+  M.migrate(s);
+  const a = env(s, 'Ασφάλεια');
+  assert.equal(a.bill, undefined);
+  assert.deepEqual(a.bills, [{ month: 1, amount: 27000 }, { month: 7, amount: 27000 }]);
+  assert.deepEqual(env(s, 'Ρεύμα').bills, []);
+  M.migrate(s); // δεύτερη φορά: τίποτα δεν αλλάζει
+  assert.equal(a.bills.length, 2);
+});
