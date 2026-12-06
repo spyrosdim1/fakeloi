@@ -290,6 +290,47 @@ export function applyMonthActuals(state, m, values, date = monthEndDate(m)) {
   return { changed: jobs.length, errors };
 }
 
+/**
+ * Πραγματικά έσοδα πολλών μηνών μαζί: values = {'2026-01': {srcId: cents}, ...}.
+ * Ίδιος κανόνας με τα «Πραγματικά μήνα», αλλά για όλη τη χρονιά: πρώτα ελέγχονται όλα τα ποσά
+ * και, αν κάποιο δεν στέκει, δεν αλλάζει τίποτα σε κανέναν μήνα.
+ */
+export function applyIncomeActuals(state, values, today = todayISO()) {
+  const errors = [];
+  for (const [m, src] of Object.entries(values)) {
+    const tots = monthTotals(state, m).src;
+    for (const [id, v] of Object.entries(src)) {
+      if (v == null) continue;
+      const detail = (tots[id] && tots[id].detail) || 0;
+      if (Number.isNaN(v) || v < 0) errors.push({ m, id, reason: 'invalid' });
+      else if (v < detail) errors.push({ m, id, reason: 'below-detail', detail });
+    }
+  }
+  if (errors.length) return { changed: 0, months: 0, errors };
+  let changed = 0, months = 0;
+  for (const [m, src] of Object.entries(values)) {
+    const r = applyMonthActuals(state, m, { src }, monthEndDate(m, today));
+    changed += r.changed;
+    if (r.changed) months++;
+  }
+  return { changed, months, errors };
+}
+
+/** Κλειστοί μήνες όπου μια πηγή υπολογίζει έσοδο αλλά δεν έχει περαστεί τίποτα: εκεί το έσοδο μετράει 0. */
+export function missingIncome(state, year) {
+  const got = new Set(real(state).filter((t) => t.kind === 'income').map((t) => `${t.source}|${ym(t.date)}`));
+  const n = closedCount(state, year), out = [];
+  for (const src of state.sources) {
+    const months = [];
+    for (let i = 1; i <= n; i++) {
+      const m = `${year}-${String(i).padStart(2, '0')}`;
+      if (m >= state.settings.startMonth && sourceExpected(src, m) > 0 && !got.has(`${src.id}|${m}`)) months.push(m);
+    }
+    if (months.length) out.push({ src, months });
+  }
+  return out;
+}
+
 /** Μηνιαία ιστορία για γράφημα. */
 export function history(state, upto, n = 6) {
   const out = [];

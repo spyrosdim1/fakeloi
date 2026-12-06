@@ -369,3 +369,26 @@ test('μετατροπή παλιών δεδομένων: μία πληρωμή 
   M.migrate(s); // δεύτερη φορά: τίποτα δεν αλλάζει
   assert.equal(a.bills.length, 2);
 });
+
+test('πραγματικά έσοδα όλης της χρονιάς: όλα ή τίποτα', () => {
+  const s = S();
+  s.settings.startMonth = '2026-01';
+  const [a, b] = s.sources;
+  a.expected = 160000; a.plan = null;
+  s.settings.closed = { 2026: 3 };
+  // κλειστοί Ιαν–Μαρ χωρίς έσοδα → λείπουν
+  assert.deepEqual(M.missingIncome(s, '2026').find((x) => x.src.id === a.id).months, ['2026-01', '2026-02', '2026-03']);
+  // ένα έσοδο περασμένο μία-μία τον Φεβρουάριο
+  s.tx.push({ id: 'f', kind: 'income', source: a.id, amount: 170000, date: '2026-02-05' });
+  // ένα λάθος (Φεβ μικρότερο από όσα πέρασες) → δεν αλλάζει τίποτα, ούτε ο Ιανουάριος
+  let r = M.applyIncomeActuals(s, { '2026-01': { [a.id]: 160000 }, '2026-02': { [a.id]: 150000 } }, '2026-12-06');
+  assert.equal(r.errors[0].reason, 'below-detail');
+  assert.equal(s.tx.filter((t) => t.kind === 'income').length, 1);
+  r = M.applyIncomeActuals(s, { '2026-01': { [a.id]: 160000 }, '2026-02': { [a.id]: 170000 }, '2026-03': { [a.id]: 160000, [b.id]: 50000 } }, '2026-12-06');
+  assert.equal(r.months, 2); // ο Φεβρουάριος έχει ήδη 1.700
+  const inc = (m) => s.tx.filter((t) => t.kind === 'income' && t.source === a.id && M.ym(t.date) === m).reduce((x, t) => x + t.amount, 0);
+  assert.equal(inc('2026-01'), 160000);
+  assert.equal(inc('2026-03'), 160000);
+  assert.equal(s.tx.find((t) => t.source === a.id && M.ym(t.date) === '2026-03').date, '2026-03-31');
+  assert.equal(M.missingIncome(s, '2026').find((x) => x.src.id === a.id), undefined);
+});
